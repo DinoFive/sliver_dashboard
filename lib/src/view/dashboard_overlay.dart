@@ -407,8 +407,8 @@ class DashboardOverlay<T extends Object> extends StatefulWidget {
 }
 
 class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>>
-    with SingleTickerProviderStateMixin
-    implements DashboardOverlayController, CrossGridDragTarget {
+    with SingleTickerProviderStateMixin, AutomaticKeepAliveClientMixin<DashboardOverlay<T>>
+    implements DashboardOverlayController, CrossGridDragTarget, PageViewDragTarget {
   final GlobalKey _overlayStackKey = GlobalKey();
 
   // ===========================================================================
@@ -438,9 +438,27 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
   // Resolved from the nearest DashboardNestedScope; null outside a scope, in
   // which case every cross-grid code path is a single null-check no-op.
   DashboardNestedCoordinator? _nestedCoordinator;
+  bool _insidePageView = false;
   // Whether this overlay owns the active cross-grid session (the drag started
   // here and the item currently lives as a placeholder in another grid).
   bool _ownsCrossGridSession = false;
+  final Map<int, Offset> _pointerStarts = {};
+  int? _activePointer;
+
+  @override
+  bool get wantKeepAlive => _activeItemId != null;
+
+  @override
+  void refreshPageViewDrag() {
+    final position = _lastGlobalPosition;
+    if (position == null || _activeItemId == null || _activeResizeHandle != null) return;
+    if (_ownsCrossGridSession) {
+      _nestedCoordinator?.updateSession(position);
+    } else {
+      _maybeStartCrossGridSession(position);
+    }
+  }
+
   // The foreign item currently hovering this grid (cross-grid target side).
   // Lets the auto-scroll tick re-anchor the placeholder with the right size.
   LayoutItem? _foreignDragItem;
@@ -710,6 +728,12 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
   @override
   void startDragging(String itemId, Offset globalPosition) {
     if (!widget.controller.isEditing.value) return;
+    for (final entry in _pointerStarts.entries) {
+      if (entry.value == globalPosition) {
+        _activePointer = entry.key;
+        break;
+      }
+    }
     _onPointerDown(globalPosition);
   }
 
@@ -729,6 +753,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _insidePageView = context.findAncestorWidgetOfExactType<PageView>() != null;
     final coordinator = DashboardNestedScope.maybeOf(context);
     if (!identical(coordinator, _nestedCoordinator)) {
       _nestedCoordinator?.unregister(this);
@@ -867,6 +892,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return DashboardControllerProvider(
       controller: widget.controller,
       child: DashboardOverlayProvider(
@@ -975,21 +1001,37 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
                     // On Desktop, we want instant reaction. We handle selection on 'Down'
                     // and drag initiation on 'Move' (with a threshold).
                     onPointerDown: (event) {
+                      _pointerStarts[event.pointer] = event.position;
+                      if (_activePointer != null) return;
+                      if (_activeItemId != null && _operationStartPosition == event.position) {
+                        _activePointer = event.pointer;
+                        return;
+                      }
                       // 1. Store the initial position to calculate distance later (for Mobile Tap detection).
                       _pointerDownPosition = event.position;
 
                       // 2. On Desktop, trigger selection logic immediately.
                       // If tap to drag is enabled, we trigger drag start immediately on touch down
                       if (!_isMobile || widget.dragStartGesture == DragStartGesture.tap) {
+                        _activePointer = event.pointer;
                         _onPointerDown(event.position);
                       }
                     },
                     // On Mobile, we leave 'Move' to the GestureDetector/ScrollView to avoid conflicts.
-                    onPointerMove: (!_isMobile || widget.controller.isDragging.value)
-                        ? (event) => _onPointerMove(event.position)
-                        : null,
+                    onPointerMove: (event) {
+                      if (_activePointer != null && event.pointer != _activePointer) return;
+                      if (!_isMobile ||
+                          widget.controller.isDragging.value ||
+                          _ownsCrossGridSession) {
+                        _onPointerMove(event.position);
+                      }
+                    },
                     onPointerUp: (event) {
-                      if (_isMobile && !widget.controller.isDragging.value) {
+                      _pointerStarts.remove(event.pointer);
+                      if (_activePointer != null && event.pointer != _activePointer) return;
+                      if (_isMobile &&
+                          !widget.controller.isDragging.value &&
+                          !_ownsCrossGridSession) {
                         // MOBILE TAP DETECTION
                         // Since onPanStart is null on mobile (to favor scrolling),
                         // standard onTap might be lost if children (like buttons) capture the gesture.
@@ -999,6 +1041,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
                             (event.position - _pointerDownPosition!).distance < 10.0) {
                           _handleMobileTap(event.position);
                         }
+                        _activePointer = null;
                       } else {
                         // Desktop only
                         // On Mobile, onLongPressEnd is in charge, else it's called twice (Listener + GestureDetector).
@@ -1007,7 +1050,9 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
                       _pointerDownPosition = null; // Cleanup
                     },
                     onPointerCancel: (event) {
-                      _onPointerUp().ignore();
+                      _pointerStarts.remove(event.pointer);
+                      if (_activePointer != null && event.pointer != _activePointer) return;
+                      _cancelPointerInteraction();
                       _pointerDownPosition = null; // Cleanup
                     },
                     child: _buildLassoCursorRegion(_buildGestureContent()),
@@ -1065,7 +1110,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     final hasLongPress = longPressDrag || widget.onSlotLongPress != null;
 
-    void onLongPressStart(LongPressStartDetails details) {
+    void onLongPressStart(LongPressStartDetails details, int? pointer) {
       if (_nestedCoordinator?.isPointerClaimedByOther(this) ?? false) {
         return;
       }
@@ -1081,6 +1126,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
         return;
       }
       if (longPressDrag) {
+        _activePointer = pointer;
         _onPointerDown(details.globalPosition);
       }
     }
@@ -1103,11 +1149,12 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
             (recognizer) => recognizer
               ..delay = widget.longPressDelay ?? kLongPressTimeout
               ..accepts = ((position) => _claimsLongPress(position, longPressDrag: longPressDrag))
-              ..onLongPressStart = onLongPressStart
+              ..onLongPressStart =
+                  ((details) => onLongPressStart(details, recognizer.primaryPointer))
               ..onLongPressMoveUpdate =
                   longPressDrag ? (details) => _onPointerMove(details.globalPosition) : null
               ..onLongPressEnd = longPressDrag ? (details) => _onPointerUp() : null
-              ..onLongPressCancel = longPressDrag ? _onPointerUp : null
+              ..onLongPressCancel = null
               ..gestureSettings = gestureSettings,
           ),
       },
@@ -1235,7 +1282,12 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     final foundItem = hit.item;
 
     if (foundItem != null && !foundItem.isStatic) {
-      widget.controller.toggleSelection(foundItem.id, multi: true);
+      if (!widget.controller.allowMultiSelect &&
+          widget.controller.selectedItemIds.peek().contains(foundItem.id)) {
+        widget.controller.clearSelection();
+      } else {
+        widget.controller.toggleSelection(foundItem.id, multi: true);
+      }
     } else {
       widget.controller.clearSelection();
     }
@@ -1625,7 +1677,8 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
 
       final shortcuts = widget.controller.shortcuts ?? DashboardShortcuts.defaultShortcuts;
       final pressedKeys = HardwareKeyboard.instance.logicalKeysPressed;
-      final isMultiSelect = shortcuts.multiSelectKeys.any(pressedKeys.contains);
+      final multiSelectKeyHeld = shortcuts.multiSelectKeys.any(pressedKeys.contains);
+      final isMultiSelect = widget.controller.allowMultiSelect && multiSelectKeyHeld;
       final isAlreadySelected = widget.controller.selectedItemIds.peek().contains(foundItem.id);
       _shouldClearSelectionOnUp = false;
 
@@ -1665,7 +1718,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
       // selection gesture must never be silently turned into a duplication.
       final wantsClone = cloneCallback != null &&
           handle == null &&
-          !isMultiSelect &&
+          !multiSelectKeyHeld &&
           shortcuts.cloneKeys.any(pressedKeys.contains);
 
       // MULTI-SELECTION LOGIC
@@ -1745,11 +1798,16 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
 
       _activeItemId = foundItem.id;
       _activeItemInitialLayout = foundItem;
+      _lastGlobalPosition = position;
+      updateKeepAlive();
 
       if (handle != null) {
+        widget.controller.internal.onResizeStart(foundItem.id, handle);
         widget.onItemResizeStart?.call(foundItem);
-        widget.controller.internal.onResizeStart(foundItem.id);
       } else {
+        if (_insidePageView && widget.crossGridDragOut) {
+          _nestedCoordinator?.beginPageViewDrag(this);
+        }
         widget.onItemDragStart?.call(foundItem);
         // Seed the modifier state: a key already held when the drag starts
         // emits no key event, so the handler would never see it.
@@ -1784,6 +1842,10 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
 
     _activeItemId = effective.id;
     _activeItemInitialLayout = effective;
+    updateKeepAlive();
+    if (_insidePageView && widget.crossGridDragOut) {
+      _nestedCoordinator?.beginPageViewDrag(this);
+    }
 
     // Deferred from _onPointerDown: these fire once the gesture is real, and
     // with the item that is actually being dragged — the clone, never the
@@ -2304,9 +2366,29 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     }
   }
 
+  void _cancelPointerInteraction() {
+    final item = _activeItemInitialLayout;
+    try {
+      _stopScrollTimer();
+      if (_ownsCrossGridSession) {
+        _nestedCoordinator?.cancelSession();
+      } else if (_activeItemId != null) {
+        widget.controller.internal.cancelInteraction();
+      }
+      if (item != null && _activeResizeHandle == null) {
+        widget.onItemDragEnd?.call(item);
+      }
+    } finally {
+      if (item != null) _nestedCoordinator?.resolveNestRequest(null);
+      _resetOperationState();
+    }
+  }
+
   void _resetOperationState() {
     if (!mounted) return;
     _activeItemId = null;
+    _activePointer = null;
+    updateKeepAlive();
     _pendingCloneSource = null;
     _frozenOverChildHostId = null;
     if (_dropTargetHostId != null) {
@@ -2360,7 +2442,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     // grid, and the Listener does not even deliver moves unless a drag is
     // already live, so an armed lasso there could never be resolved OR
     // released.
-    if (_isMobile) return;
+    if (_isMobile || !widget.controller.allowMultiSelect) return;
 
     final style = _lassoStyle;
     switch (style.mode) {
@@ -2607,7 +2689,9 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
   /// innermost non-deferring cursor on the hit path).
   MouseCursor _lassoCursor({required bool isEditing, required bool modifierDown}) {
     final guidance = widget.controller.guidance;
-    if (guidance == null || _isMobile || !isEditing) return MouseCursor.defer;
+    if (guidance == null || _isMobile || !isEditing || !widget.controller.allowMultiSelect) {
+      return MouseCursor.defer;
+    }
     if (_lassoAnchorContent != null) return guidance.lassoSelect.cursor;
     return switch (_lassoStyle.mode) {
       LassoSelectionMode.emptySpace => guidance.lassoSelect.cursor,
@@ -2792,6 +2876,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
           w: _foreignDragItem!.w,
           h: _foreignDragItem!.h,
           grabFraction: _nestedCoordinator?.sessionGrabFraction ?? Offset.zero,
+          preserveHoverPosition: true,
         );
       } else if (widget.controller.currentDragPlaceholder != null) {
         // External DragTarget hover only; never resurrect a placeholder
@@ -2878,6 +2963,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     required int w,
     required int h,
     Offset grabFraction = Offset.zero,
+    bool preserveHoverPosition = false,
   }) {
     final point = _gridPointAtGlobal(globalPosition);
     if (point == null) return;
@@ -2905,8 +2991,8 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     final anchorX = point.dx - grabFraction.dx * (clampedW * strideX - spacingX);
     final anchorY = point.dy - grabFraction.dy * (clampedH * strideY - spacingY);
 
-    final x = (anchorX / strideX).floor();
-    final y = (anchorY / strideY).floor();
+    final x = preserveHoverPosition ? (anchorX / strideX).round() : (anchorX / strideX).floor();
+    final y = preserveHoverPosition ? (anchorY / strideY).round() : (anchorY / strideY).floor();
 
     final clampedX = max(0, isVertical ? x.clamp(0, metrics.slotCount - clampedW) : x);
     final clampedY = max(0, isVertical ? y : y.clamp(0, metrics.slotCount - clampedH));
@@ -2916,6 +3002,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
       y: clampedY,
       w: clampedW,
       h: clampedH,
+      preserveHoverPosition: preserveHoverPosition,
     );
 
     _lastValidPlaceholder = widget.controller.currentDragPlaceholder;
@@ -2934,6 +3021,11 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
   /// [_gridPointAtGlobal], which would allocate one SlotMetrics and one record
   /// per grid per event (~2·G·120 short-lived objects/s on a 120 Hz pointer).
   bool _isInsideSliver(Offset globalPosition, {required double tolerance}) {
+    if (_insidePageView && (_nestedCoordinator?.pageViewDragEnabled ?? false)) {
+      final result = HitTestResult();
+      WidgetsBinding.instance.hitTestInView(result, globalPosition, View.of(context).viewId);
+      if (!result.path.any((entry) => identical(entry.target, overlayRenderBox))) return false;
+    }
     final sliver = _findRenderSliver();
     if (sliver == null || !sliver.attached || sliver.geometry == null) return false;
 
@@ -2951,7 +3043,10 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     final mainLead = constraints.precedingScrollExtent + constraints.scrollOffset;
 
     var mainEnd = sliver.geometry!.paintExtent;
-    if (_nestedDepth > 0) {
+    if (_nestedDepth > 0 ||
+        (_insidePageView &&
+            widget.fillViewport &&
+            (_nestedCoordinator?.pageViewDragEnabled ?? false))) {
       // A nested grid owns its WHOLE internal viewport: NestedDashboard
       // builds a scroll view containing only this grid, so the host strip
       // below the painted content still belongs to it. Without this, the
@@ -3015,6 +3110,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
       w: item.w,
       h: item.h,
       grabFraction: _nestedCoordinator?.sessionGrabFraction ?? Offset.zero,
+      preserveHoverPosition: true,
     );
     _handleAutoScroll(globalPosition);
   }
@@ -3376,7 +3472,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
   /// grids. Honors [DashboardOverlay.itemFeedbackBuilder] like the in-grid
   /// drag feedback does.
   Widget _buildCrossGridProxy(LayoutItem item, Size itemPixelSize, int slotCount) {
-    final base = DashboardControllerProvider(
+    Widget base = DashboardControllerProvider(
       controller: widget.controller,
       child: DashboardItem(
         item: item,
@@ -3391,6 +3487,13 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
         slotCount: slotCount,
       ),
     );
+    final activeDecoration = widget.itemStyle.activeDecoration;
+    if (activeDecoration != null) {
+      base = DecoratedBox(
+        decoration: activeDecoration,
+        child: Padding(padding: activeDecoration.padding, child: base),
+      );
+    }
     final feedbackBuilder = widget.itemFeedbackBuilder;
     final content = feedbackBuilder == null ? base : feedbackBuilder(context, item, base);
     // Reason: the proxy is mounted in the ROOT overlay, outside this grid's

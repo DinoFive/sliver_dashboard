@@ -208,6 +208,8 @@ class DashboardItemStyle {
   /// Creates a [DashboardItemStyle].
   const DashboardItemStyle({
     this.focusDecoration,
+    this.selectedDecoration,
+    this.activeDecoration,
     this.focusColor,
     this.activeColor,
     this.borderRadius,
@@ -220,6 +222,18 @@ class DashboardItemStyle {
   /// The decoration to paint behind the child when the item has focus.
   /// If null, a default border will be used if [focusColor] is provided.
   final BoxDecoration? focusDecoration;
+
+  /// Decoration for a selected item that is not being dragged.
+  ///
+  /// Takes precedence over [focusDecoration], including when the item also
+  /// has keyboard focus. An empty decoration hides the selection border.
+  final BoxDecoration? selectedDecoration;
+
+  /// Decoration for an item being dragged, including cross-grid feedback.
+  ///
+  /// Takes precedence over [focusDecoration] and [activeColor]. An empty
+  /// decoration hides the drag border.
+  final BoxDecoration? activeDecoration;
 
   /// A convenience color for a default focus border.
   /// Ignored if [focusDecoration] is provided.
@@ -259,6 +273,8 @@ class DashboardItemStyle {
   /// Creates a copy of this [DashboardItemStyle] with the given fields replaced.
   DashboardItemStyle copyWith({
     BoxDecoration? focusDecoration,
+    BoxDecoration? selectedDecoration,
+    BoxDecoration? activeDecoration,
     Color? focusColor,
     Color? activeColor,
     BorderRadius? borderRadius,
@@ -269,6 +285,8 @@ class DashboardItemStyle {
   }) {
     return DashboardItemStyle(
       focusDecoration: focusDecoration ?? this.focusDecoration,
+      selectedDecoration: selectedDecoration ?? this.selectedDecoration,
+      activeDecoration: activeDecoration ?? this.activeDecoration,
       focusColor: focusColor ?? this.focusColor,
       activeColor: activeColor ?? this.activeColor,
       borderRadius: borderRadius ?? this.borderRadius,
@@ -284,6 +302,8 @@ class DashboardItemStyle {
     if (identical(this, other)) return true;
     return other is DashboardItemStyle &&
         other.focusDecoration == focusDecoration &&
+        other.selectedDecoration == selectedDecoration &&
+        other.activeDecoration == activeDecoration &&
         other.focusColor == focusColor &&
         other.activeColor == activeColor &&
         other.borderRadius == borderRadius &&
@@ -296,6 +316,8 @@ class DashboardItemStyle {
   @override
   int get hashCode => Object.hash(
         focusDecoration,
+        selectedDecoration,
+        activeDecoration,
         focusColor,
         activeColor,
         borderRadius,

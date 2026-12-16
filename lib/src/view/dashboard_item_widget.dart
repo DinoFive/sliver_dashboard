@@ -376,6 +376,7 @@ class _DashboardItemState extends State<DashboardItem>
       onInvoke: (_) {
         if (!widget.isEditing) return null;
         final controller = DashboardControllerProvider.of(context);
+        if (!controller.allowMultiSelect) return null;
         final nonStaticIds = controller.layout
             .peek()
             .where((i) => !i.isStatic || i.isSectionBarrier)
@@ -418,7 +419,8 @@ class _DashboardItemState extends State<DashboardItem>
 
         if (newItems.isNotEmpty) {
           controller.addItems(newItems);
-          controller.selectedItemIds.value = {for (final i in newItems) i.id};
+          controller.selectedItemIds.value =
+              controller.allowMultiSelect ? {for (final i in newItems) i.id} : {newItems.first.id};
           final guidance = controller.guidance ?? DashboardGuidance.byDefault;
           _announce(guidance.a11yDuplicate(newItems.length));
         }
@@ -704,6 +706,10 @@ class _DashboardItemState extends State<DashboardItem>
     }
 
     if (isEditing && (isFocused || isSelected)) {
+      if (isActive && style.activeDecoration != null) return style.activeDecoration;
+      if (!isActive && isSelected && style.selectedDecoration != null) {
+        return style.selectedDecoration;
+      }
       return style.focusDecoration ??
           BoxDecoration(
             border: Border.all(

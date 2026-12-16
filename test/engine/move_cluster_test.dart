@@ -84,6 +84,28 @@ void main() {
       expect(o.y, 2);
     });
 
+    test('horizontal scrolling pushes colliding items right without wrapping down', () {
+      const layout = [
+        LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1),
+        LayoutItem(id: 'b', x: 1, y: 0, w: 1, h: 1),
+      ];
+
+      final result = moveCluster(
+        layout,
+        {'a'},
+        1,
+        0,
+        cols: 1,
+        compactType: CompactType.horizontal,
+        horizontalScroll: true,
+      );
+
+      final a = result.firstWhere((item) => item.id == 'a');
+      final b = result.firstWhere((item) => item.id == 'b');
+      expect((a.x, a.y), (1, 0));
+      expect((b.x, b.y), (2, 0));
+    });
+
     test('moveCluster does not move static items even if included in clusterIds', () {
       // Layout:
       // [A][A] [ ] [S]

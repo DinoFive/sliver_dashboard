@@ -6,6 +6,8 @@ import 'package:sliver_dashboard/src/controller/utility.dart';
 import 'package:sliver_dashboard/src/view/dashboard_item_widget.dart';
 import 'package:sliver_dashboard/src/view/guidance/guidance_interactor.dart';
 
+import '../test_helpers.dart' show runOnDesktop;
+
 void main() {
   late DashboardController controller;
   const item = LayoutItem(id: 'i1', x: 0, y: 0, w: 2, h: 1);
@@ -478,6 +480,24 @@ void main() {
   });
 
   group('DashboardItemStyle Equality & copyWith Tests', () {
+    test('selection and active decorations participate in copy and equality', () {
+      const selected = BoxDecoration(border: Border(top: BorderSide(color: Colors.red, width: 2)));
+      const active =
+          BoxDecoration(border: Border(bottom: BorderSide(color: Colors.green, width: 5)));
+      const base = DashboardItemStyle();
+      final styled = base.copyWith(selectedDecoration: selected, activeDecoration: active);
+      expect(
+        styled,
+        const DashboardItemStyle(selectedDecoration: selected, activeDecoration: active),
+      );
+      expect(
+        styled.hashCode,
+        const DashboardItemStyle(selectedDecoration: selected, activeDecoration: active).hashCode,
+      );
+      expect(styled, isNot(base.copyWith(selectedDecoration: selected)));
+      expect(styled, isNot(base.copyWith(activeDecoration: active)));
+    });
+
     test('copyWith handles displacedColor and displacedDecoration', () {
       const original = DashboardItemStyle(
         focusColor: Colors.blue,
@@ -495,6 +515,65 @@ void main() {
       expect(updated.focusColor, Colors.blue);
       expect(updated.displacedColor, Colors.amber);
       expect(updated.displacedDecoration, customDecoration);
+    });
+
+    testWidgets('selection and drag feedback use independent custom decorations', (tester) async {
+      await runOnDesktop(() async {
+        const selected =
+            BoxDecoration(border: Border(top: BorderSide(color: Colors.red, width: 2)));
+        const active =
+            BoxDecoration(border: Border(bottom: BorderSide(color: Colors.green, width: 5)));
+        const legacy =
+            BoxDecoration(border: Border(left: BorderSide(color: Colors.blue, width: 3)));
+        controller.setEditMode(true);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Dashboard<String>(
+                controller: controller,
+                dragStartGesture: DragStartGesture.tap,
+                itemStyle: const DashboardItemStyle(
+                  focusDecoration: legacy,
+                  selectedDecoration: selected,
+                  activeDecoration: active,
+                ),
+                itemBuilder: (_, item) => Text(item.id),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        controller.toggleSelection(item.id);
+        await tester.pumpAndSettle();
+
+        Finder itemShell({required bool feedback}) => find.byWidgetPredicate(
+              (widget) =>
+                  widget is DashboardItem &&
+                  widget.item.id == item.id &&
+                  widget.isFeedback == feedback,
+            );
+        Finder decorationIn(Finder parent, BoxDecoration decoration) => find.descendant(
+              of: parent,
+              matching: find.byWidgetPredicate(
+                (widget) => widget is DecoratedBox && widget.decoration == decoration,
+              ),
+            );
+        expect(controller.selectedItemIds.value, contains(item.id));
+        expect(tester.widget<DashboardItem>(itemShell(feedback: false)).isEditing, isTrue);
+        expect(
+          tester.widget<DashboardItem>(itemShell(feedback: false)).itemStyle.selectedDecoration,
+          selected,
+        );
+        expect(decorationIn(itemShell(feedback: false), selected), findsOneWidget);
+
+        final drag = await tester.startGesture(tester.getCenter(find.text(item.id)));
+        await drag.moveBy(const Offset(0, 20));
+        await tester.pump();
+        expect(decorationIn(itemShell(feedback: true), active), findsOneWidget);
+        await drag.cancel();
+        await tester.pumpAndSettle();
+        expect(decorationIn(itemShell(feedback: false), selected), findsOneWidget);
+      });
     });
 
     test('operator == and hashCode respect displaced parameters', () {

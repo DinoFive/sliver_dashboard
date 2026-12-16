@@ -944,6 +944,12 @@ final controller = DashboardController(
 
 ### Multi Selection and Cluster Drag
 
+To restrict a grid to single selection, construct its controller with
+`DashboardController(allowMultiSelect: false)`. This disables additive taps,
+modifier-click, select-all, and lasso selection; tapping the selected item
+again on touch clears it. Multi-selection remains enabled by default. Direct
+writes to `selectedItemIds` bypass this option and are the caller's responsibility.
+
 Users can select multiple items by holding `Shift` (or `Ctrl`/`Cmd`) while clicking,
 or by dragging a [selection rectangle](#rectangle--lasso-selection) over empty space
 on desktop and web.
@@ -1479,6 +1485,15 @@ Dashboard(
     activeColor: Colors.deepOrange,   // Border color when actively dragged
     displacedColor: Colors.amber,    // Border color when displaced by drag push cascade
     borderRadius: BorderRadius.circular(12), // Match your card's border radius
+    // Independently customize the selected and dragged borders:
+    selectedDecoration: BoxDecoration(
+      border: Border.all(color: Colors.blue, width: 2),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    activeDecoration: BoxDecoration(
+      border: Border.all(color: Colors.orange, width: 4),
+      borderRadius: BorderRadius.circular(12),
+    ),
     // Or provide a fully custom BoxDecoration:
     // focusDecoration: BoxDecoration(
     //   border: Border.all(color: Colors.green, width: 4),
@@ -1494,6 +1509,11 @@ Dashboard(
   padding: const EdgeInsets.all(10),
 )
 ```
+
+`selectedDecoration` overrides the focus decoration for selected items;
+`activeDecoration` overrides it during a drag, including cross-grid feedback.
+Use `const BoxDecoration()` to hide either border. Omitting these properties
+preserves the existing `focusDecoration`, `focusColor` and `activeColor` behavior.
 
 #### Grid Viewport Filling (`fillViewport`)
 
@@ -1721,6 +1741,13 @@ Embed a full dashboard inside a grid item, and let users drag items **between**
 grids — parent ↔ nested ↔ siblings, at any depth. The item leaves its source
 grid live, a push-preview placeholder follows the cursor in whichever grid is
 hovered, and dropping outside every grid restores the source layout.
+During a cascade drag, non-dragged items compact into the vacated space before
+collisions with the fixed preview are resolved. The dragged item itself is
+compacted only when dropped. `CompactType.none` keeps free placement unchanged.
+A custom compactor is called with the non-dragged items on each grid-cell
+change; items blocking the target under `DashboardPolicy.canCollide` are
+temporarily passed as static. On cross-grid exit, the source compacts
+immediately; cancellation restores its pre-drag layout.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/scalz/sliver_dashboard/main/img/nested_grids.gif" alt="Nested grids" width="400"/>
@@ -1758,6 +1785,15 @@ Key options:
   host item's height adapts so the nested grid never scrolls internally.
 - `Dashboard.crossGridDragOut` / `Dashboard.acceptCrossGridItems` (default
   `true`): per-grid opt-out of leaving/receiving items.
+- `DashboardNestedScope.pageViewDragEnabled` (default `false`): enable
+  cross-page dragging between dashboards in a descendant `PageView`. Keep one
+  finger on the dragged item and swipe pages with another; the target preview
+  updates even when the dragging finger remains still. Put all participating
+  dashboards under the same scope and enable editing on each page. Empty
+  full-viewport dashboards can also receive items. During a drag, `Dashboard`
+  temporarily disables user scrolling on the same axis as its enclosing
+  `PageView` so that the second finger can turn pages; normal scrolling
+  resumes when the drag ends.
 - `DashboardNestedScope.subGridDynamic` + `onNestedGridRequested`: holding a
   dragged item over a plain item highlights it and, after `nestHoverDelay`,
   asks your app to convert it into a nested grid.
@@ -2015,6 +2051,21 @@ Hit-testing and screen-reader focus use the final position immediately, and a
 slot-metric change (window resize, breakpoint, slot count) snaps by design.
 
 ### Fluid Resize
+
+With vertical compaction, the top resize handles cannot expand above the
+item's position at the start of the gesture; with horizontal compaction, the
+left handles cannot expand left of it. These handles remain available for
+shrinking, and can restore the original size during the same gesture.
+`CompactType.none` imposes neither restriction.
+
+When an item shrinks, the layout compacts on release, not during the gesture.
+This includes the resized item after a top-edge shrink with vertical compaction
+or a left-edge shrink with horizontal compaction. `CompactType.none` does not
+compact.
+
+`controller.activeResizeHandle` is a read-only reactive beacon containing the
+active `ResizeHandle`, or `null` after release or cancellation. Combine it with
+`controller.activeItemId` to customize the active item's border and handles.
 
 By default a resize is quantised: the tile jumps one full slot at a time, because
 the tile you see is the one the sliver lays out from the snapped grid

@@ -106,6 +106,24 @@ void main() {
   });
 
   group('resize — a refused size is skipped', () {
+    test('allowed-size projection cannot grow against compaction', () {
+      final c = build(allowed: {(2, 2), (4, 1), (4, 3)});
+      c.onResizeStart('a');
+      update(c, ResizeHandle.topRight, const Offset(200, -100));
+      final a = itemA(c);
+      expect((a.w, a.h, a.y), (4, 1, 3));
+    });
+
+    test('allowed-size projection also respects the horizontal limit', () {
+      final c = build(allowed: {(2, 2), (1, 4), (3, 4)})
+        ..setCompactionType(engine.CompactType.horizontal);
+      c.layout.value = const [LayoutItem(id: 'a', x: 2, y: 2, w: 2, h: 2)];
+      c.onResizeStart('a');
+      update(c, ResizeHandle.bottomLeft, const Offset(-100, 200));
+      final a = itemA(c);
+      expect((a.w, a.h, a.x), (1, 4, 3));
+    });
+
     test('a short pull stays on the current size', () {
       final c = build();
       c.onResizeStart('a');
@@ -130,7 +148,7 @@ void main() {
     });
 
     test('the anchored top edge keeps the bottom edge in place', () {
-      final c = build();
+      final c = build()..setCompactionType(engine.CompactType.none);
       c.onResizeStart('a');
       update(c, ResizeHandle.top, const Offset(0, -160)); // fh 3.6 -> 4, y = 0
       final a = itemA(c);
@@ -170,7 +188,7 @@ void main() {
         LayoutItem(id: 'a', x: 4, y: 4, w: 2, h: 2, minW: 1, minH: 1),
         LayoutItem(id: 's', x: 2, y: 1, w: 1, h: 2, isStatic: true),
       ],
-    );
+    )..setCompactionType(engine.CompactType.none);
     c.onResizeStart('a');
     update(c, ResizeHandle.topLeft, const Offset(-150, -150));
     final a = itemA(c);
@@ -183,7 +201,7 @@ void main() {
       layout: const [
         LayoutItem(id: 'a', x: 4, y: 4, w: 2, h: 2, minW: 1, minH: 1),
       ],
-    );
+    )..setCompactionType(engine.CompactType.none);
     free.onResizeStart('a');
     update(free, ResizeHandle.topLeft, const Offset(-150, -150));
     expect((itemA(free).w, itemA(free).h), (4, 4));

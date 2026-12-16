@@ -8,6 +8,7 @@ import 'package:sliver_dashboard/src/models/layout_item.dart';
 import 'package:sliver_dashboard/src/view/a11y/dashboard_shortcuts.dart';
 import 'package:sliver_dashboard/src/view/dashboard_configuration.dart';
 import 'package:sliver_dashboard/src/view/guidance/dashboard_guidance.dart';
+import 'package:sliver_dashboard/src/view/resize_handle.dart';
 import 'package:state_beacon/state_beacon.dart';
 
 /// A callback that is fired when a user starts a drag or resize interaction
@@ -66,6 +67,8 @@ abstract class DashboardController {
   ///
   /// - [initialLayout]: The starting layout for the dashboard.
   /// - [initialSlotCount]: The number of columns in the grid.
+  /// - [allowMultiSelect]: Whether user interactions and [toggleSelection]
+  ///   may select multiple items. Defaults to true.
   /// - [onUndo] / [onRedo]: fired after a successful [undo] / [redo].
   /// - [onWillUndo] / [onWillRedo]: business-logic veto hooks, consulted
   ///   before the layout is touched.
@@ -75,6 +78,7 @@ abstract class DashboardController {
   factory DashboardController({
     List<LayoutItem> initialLayout,
     int initialSlotCount,
+    bool allowMultiSelect,
     DashboardItemInteractionCallback? onInteractionStart,
     DashboardLayoutChangeListener? onLayoutChanged,
     DashboardHistoryRestoreListener? onUndo,
@@ -144,15 +148,25 @@ abstract class DashboardController {
   WritableBeacon<bool> get fluidResize;
 
   /// The set of IDs of the currently selected items.
+  /// Direct writes are controlled by the caller and bypass [allowMultiSelect].
   WritableBeacon<Set<String>> get selectedItemIds;
+
+  /// Whether this controller permits multi-selection through its API and UI.
+  bool get allowMultiSelect;
 
   /// Whether a drag operation is currently in progress.
   /// Useful to distinguish between "Selected" (static highlight) and "Dragging" (moving).
   ReadableBeacon<bool> get isDragging;
 
-  /// The ID of the primary active item (usually the one under the cursor or the first selected).
+  /// The ID of the interaction's item, or the first selected item when idle.
   /// Returns null if no item is selected/active.
   ReadableBeacon<String?> get activeItemId;
+
+  /// The handle of the current pointer resize, or null when none is active.
+  ///
+  /// Changes only when an accepted resize starts or ends, including
+  /// cancellation. Use [activeItemId] to identify the item being resized.
+  ReadableBeacon<ResizeHandle?> get activeResizeHandle;
 
   /// Whether moving items can dynamically shrink their neighbors to avoid pushes.
   WritableBeacon<bool> get allowAutoShrink;

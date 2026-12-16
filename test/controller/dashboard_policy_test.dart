@@ -69,11 +69,19 @@ void main() {
     });
 
     test('canResize policy blocks resize start', () {
-      controller.onResizeStart('no-resize');
+      controller.onResizeStart('no-resize', ResizeHandle.top);
       expect(controller.isResizing.value, isFalse);
+      expect(controller.activeResizeHandle.value, isNull);
 
-      controller.onResizeStart('chart');
+      controller.onResizeStart('chart', ResizeHandle.topLeft);
       expect(controller.isResizing.value, isTrue);
+      expect(controller.activeResizeHandle.value, ResizeHandle.topLeft);
+      expect(controller.activeItemId.value, 'chart');
+      controller.selectedItemIds.value = {'kpi'};
+      expect(controller.activeItemId.value, 'chart');
+      controller.cancelInteraction();
+      expect(controller.activeResizeHandle.value, isNull);
+      expect(controller.activeItemId.value, 'kpi');
     });
 
     test('canMoveTo policy blocks visual movement to row 0', () {
@@ -112,6 +120,7 @@ void main() {
       // Chart should slide/jump past it, but KPI stays at (2,2)
       expect(kpi.x, 2);
       expect(kpi.y, 2);
+      expect(kpi.isStatic, isFalse);
       expect(chart.y, greaterThanOrEqualTo(3)); // Chart pushed past
     });
 
@@ -127,6 +136,23 @@ void main() {
   });
 
   group('DashboardController - showPlaceholder Policy', () {
+    test('cross-grid hover keeps policy-protected targets in place', () {
+      final controller = DashboardControllerImpl(
+        initialSlotCount: 2,
+        initialLayout: const [
+          LayoutItem(id: 'folder', x: 0, y: 2, w: 1, h: 1, hasNestedGrid: true),
+        ],
+      )..policy = const NoFolderCollisionPolicy();
+      addTearDown(controller.dispose);
+      controller.showPlaceholder(x: 0, y: 2, w: 1, h: 1, preserveHoverPosition: true);
+
+      final folder = controller.layout.value.firstWhere((item) => item.id == 'folder');
+      expect((folder.x, folder.y, folder.isStatic), (0, 2, false));
+      expect(controller.placeholder.value!.y, 3);
+      controller.hidePlaceholder();
+      expect(controller.layout.value.single, folder);
+    });
+
     test('showPlaceholder must respect DashboardPolicy when resolving collisions', () {
       final controller = DashboardController(
         initialSlotCount: 8,

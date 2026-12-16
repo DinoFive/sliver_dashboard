@@ -192,6 +192,264 @@ void main() {
     });
 
     group('Resize Logic', () {
+      group('compaction-direction resize limits', () {
+        DashboardControllerImpl build(CompactType type, {Axis axis = Axis.vertical}) {
+          final c = DashboardControllerImpl(initialSlotCount: 8)
+            ..setScrollDirection(axis)
+            ..setCompactionType(type);
+          c.layout.value = const [LayoutItem(id: 'a', x: 2, y: 2, w: 2, h: 2)];
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          return c;
+        }
+
+        void update(DashboardControllerImpl c, ResizeHandle handle, Offset delta) {
+          c.onResizeUpdate(
+            'a',
+            handle,
+            delta,
+            slotWidth: 100,
+            slotHeight: 100,
+            crossAxisSpacing: 0,
+            mainAxisSpacing: 0,
+          );
+        }
+
+        for (final handle in [ResizeHandle.top, ResizeHandle.topLeft, ResizeHandle.topRight]) {
+          test('vertical compaction blocks upward growth with $handle', () {
+            final c = build(CompactType.vertical, axis: Axis.horizontal);
+            update(c, handle, const Offset(0, -100));
+            final item = c.layout.value.single;
+            expect((item.y, item.h), (2, 2));
+            update(c, handle, const Offset(0, 100));
+            expect((c.layout.value.single.y, c.layout.value.single.h), (3, 1));
+            update(c, handle, Offset.zero);
+            expect((c.layout.value.single.y, c.layout.value.single.h), (2, 2));
+          });
+        }
+
+        for (final handle in [ResizeHandle.left, ResizeHandle.topLeft, ResizeHandle.bottomLeft]) {
+          test('horizontal compaction blocks leftward growth with $handle', () {
+            final c = build(CompactType.horizontal);
+            update(c, handle, const Offset(-100, 0));
+            final item = c.layout.value.single;
+            expect((item.x, item.w), (2, 2));
+            update(c, handle, const Offset(100, 0));
+            expect((c.layout.value.single.x, c.layout.value.single.w), (3, 1));
+          });
+        }
+
+        test('corner resizing still grows on its unrestricted axis', () {
+          final c = build(CompactType.vertical);
+          update(c, ResizeHandle.topLeft, const Offset(-100, -100));
+          final item = c.layout.value.single;
+          expect((item.x, item.y, item.w, item.h), (1, 2, 3, 2));
+        });
+
+        test('free placement still permits both anchored edges to grow', () {
+          final c = build(CompactType.none);
+          update(c, ResizeHandle.topLeft, const Offset(-100, -100));
+          final item = c.layout.value.single;
+          expect((item.x, item.y, item.w, item.h), (1, 1, 3, 3));
+        });
+      });
+
+      group('compaction on release after shrinking', () {
+        void resize(DashboardControllerImpl c, ResizeHandle handle, Offset delta) {
+          c.onResizeUpdate(
+            'a',
+            handle,
+            delta,
+            slotWidth: 100,
+            slotHeight: 100,
+            crossAxisSpacing: 0,
+            mainAxisSpacing: 0,
+          );
+        }
+
+        test('top shrinking compacts the resized item and neighbors on release', () {
+          var notifications = 0;
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+              LayoutItem(id: 'b', x: 0, y: 2, w: 2, h: 1),
+            ],
+            onLayoutChanged: (_, __) => notifications++,
+          );
+          addTearDown(c.dispose);
+          final original = List<LayoutItem>.of(c.layout.value);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.top, const Offset(0, 100));
+          final resized = c.layout.value.firstWhere((i) => i.id == 'a');
+          expect((resized.y, resized.h), (1, 1));
+          expect(c.layout.value.firstWhere((i) => i.id == 'b').y, 2);
+          expect(notifications, 0);
+          c.cancelInteraction();
+          expect(c.layout.value, original);
+          expect(notifications, 0);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.top, const Offset(0, 100));
+          c.onResizeEnd('a');
+          expect(c.layout.value.firstWhere((i) => i.id == 'a').y, 0);
+          expect(c.layout.value.firstWhere((i) => i.id == 'b').y, 1);
+          expect(notifications, 1);
+        });
+
+        test('left shrinking compacts the resized item and neighbors horizontally', () {
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+              LayoutItem(id: 'b', x: 2, y: 0, w: 1, h: 2),
+            ],
+          )
+            ..setScrollDirection(Axis.horizontal)
+            ..setCompactionType(CompactType.horizontal);
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.left, const Offset(100, 0));
+          final resized = c.layout.value.firstWhere((i) => i.id == 'a');
+          expect((resized.x, resized.w), (1, 1));
+          expect(c.layout.value.firstWhere((i) => i.id == 'b').x, 2);
+          c.onResizeEnd('a');
+          expect(c.layout.value.firstWhere((i) => i.id == 'a').x, 0);
+          expect(c.layout.value.firstWhere((i) => i.id == 'b').x, 1);
+        });
+
+        test('fills below a shrinking item and recomputes when expanded again', () {
+          var notifications = 0;
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 3),
+              LayoutItem(id: 'b', x: 0, y: 3, w: 2, h: 1),
+            ],
+            onLayoutChanged: (_, __) => notifications++,
+          );
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.bottom, const Offset(0, -100));
+          expect(c.layout.value.firstWhere((item) => item.id == 'a').h, 2);
+          expect(c.layout.value.firstWhere((item) => item.id == 'a').isStatic, isFalse);
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 3);
+          expect(notifications, 0);
+          resize(c, ResizeHandle.bottom, Offset.zero);
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 3);
+          resize(c, ResizeHandle.bottom, const Offset(0, -100));
+          c.onResizeEnd('a');
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 2);
+          expect(notifications, 1);
+        });
+
+        test('fills to the left when horizontal compaction is active', () {
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'a', x: 0, y: 0, w: 3, h: 2),
+              LayoutItem(id: 'b', x: 3, y: 0, w: 1, h: 2),
+            ],
+          )
+            ..setScrollDirection(Axis.horizontal)
+            ..setCompactionType(CompactType.horizontal);
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.right, const Offset(-100, 0));
+          expect(c.layout.value.firstWhere((item) => item.id == 'a').w, 2);
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').x, 3);
+          c.cancelInteraction();
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').x, 3);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.right, const Offset(-100, 0));
+          c.onResizeEnd('a');
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').x, 2);
+        });
+
+        test('width shrink can free space above another item', () {
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+              LayoutItem(id: 'b', x: 1, y: 2, w: 1, h: 1),
+            ],
+          );
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.right, const Offset(-100, 0));
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 2);
+          c.onResizeEnd('a');
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 0);
+        });
+
+        test('free placement does not compact when shrinking', () {
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+              LayoutItem(id: 'b', x: 0, y: 2, w: 2, h: 1),
+            ],
+          )..setCompactionType(CompactType.none);
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.bottom, const Offset(0, -100));
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 2);
+          c.onResizeEnd('a');
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 2);
+        });
+
+        test('restoring the original size does not compact on release', () {
+          final c = DashboardControllerImpl(initialSlotCount: 2);
+          c.layout.value = const [LayoutItem(id: 'a', x: 0, y: 2, w: 2, h: 2)];
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.top, const Offset(0, 100));
+          resize(c, ResizeHandle.top, Offset.zero);
+          c.onResizeEnd('a');
+          expect((c.layout.value.single.y, c.layout.value.single.h), (2, 2));
+        });
+
+        test('ending resize after the item is removed preserves the remaining layout', () {
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+              LayoutItem(id: 'b', x: 0, y: 2, w: 2, h: 1),
+            ],
+          );
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.top, const Offset(0, 100));
+          c.removeItem('a');
+          c.onResizeEnd('a');
+          expect(c.layout.value.single.id, 'b');
+          expect(c.isResizing.value, isFalse);
+        });
+
+        test('top shrinking compacts the item without crossing static obstacles', () {
+          final c = DashboardControllerImpl(
+            initialSlotCount: 2,
+            initialLayout: const [
+              LayoutItem(id: 'top', x: 0, y: 0, w: 1, h: 1, isStatic: true),
+              LayoutItem(id: 'a', x: 0, y: 1, w: 1, h: 2),
+              LayoutItem(id: 'barrier', x: 1, y: 1, w: 1, h: 1, isStatic: true),
+              LayoutItem(id: 'b', x: 1, y: 3, w: 1, h: 1),
+            ],
+          );
+          addTearDown(c.dispose);
+          c.onResizeStart('a');
+          resize(c, ResizeHandle.top, const Offset(0, 100));
+          expect(c.layout.value.firstWhere((item) => item.id == 'a').y, 2);
+          expect(c.layout.value.firstWhere((item) => item.id == 'b').y, 3);
+          c.onResizeEnd('a');
+          final a = c.layout.value.firstWhere((item) => item.id == 'a');
+          final barrier = c.layout.value.firstWhere((item) => item.id == 'barrier');
+          final b = c.layout.value.firstWhere((item) => item.id == 'b');
+          expect((a.y, a.h, a.isStatic), (1, 1, false));
+          expect((barrier.y, barrier.isStatic), (1, true));
+          expect(b.y, 2);
+        });
+      });
+
       // test('onResizeStart() sets initial state for a resizable item', () {
       //   controller.onResizeStart('a');
       //   final activeItem = controller.activeItem.value;
@@ -288,7 +546,7 @@ void main() {
         expect(item.x, 1); // Moved left
         expect(item.w, 3); // Grew wider
 
-        // 4. Resize Top (Expand height upwards)
+        // 4. The top handle remains active, but cannot grow against compaction.
         // Reset item to y=2
         controller.layout.value = [const LayoutItem(id: 'a', x: 0, y: 2, w: 2, h: 2)];
         controller
@@ -303,8 +561,8 @@ void main() {
             crossAxisSpacing: 0,
           );
         item = controller.layout.value.firstWhere((i) => i.id == 'a');
-        expect(item.y, 1); // Moved up
-        expect(item.h, 3); // Grew taller
+        expect(item.y, 2);
+        expect(item.h, 2);
       });
 
       test('onResizeEnd does not compact if compactionType is none', () {
@@ -395,6 +653,113 @@ void main() {
     });
 
     group('External Drag Logic', () {
+      test('foreign hover keeps its requested position until drop compacts the layout', () {
+        controller.dispose();
+        controller = DashboardControllerImpl(
+          initialSlotCount: 4,
+          initialLayout: const [LayoutItem(id: 'c', x: 0, y: 0, w: 2, h: 2)],
+        );
+
+        controller.showPlaceholder(x: 0, y: 1, w: 2, h: 2, preserveHoverPosition: true);
+        LayoutItem item(String id) => controller.layout.value.firstWhere((i) => i.id == id);
+        expect(item('__placeholder__').y, 1);
+        expect(controller.currentDragPlaceholder!.y, 1);
+        expect(item('c').y, 3);
+
+        controller.onDropExternalItem(
+          template: const LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+        );
+        expect(item('a').y, 0);
+        expect(item('c').y, 2);
+      });
+
+      test('foreign hover compacts other items around the fixed placeholder and cancels', () {
+        controller.dispose();
+        const original = [LayoutItem(id: 'c', x: 0, y: 2, w: 2, h: 2)];
+        controller = DashboardControllerImpl(initialSlotCount: 4, initialLayout: original);
+        controller.showPlaceholder(x: 2, y: 0, w: 2, h: 2, preserveHoverPosition: true);
+        final item = controller.layout.value.firstWhere((i) => i.id == 'c');
+        expect(item.y, 0);
+        expect(controller.currentDragPlaceholder!.x, 2);
+        controller.hidePlaceholder();
+        expect(controller.layout.value, original);
+      });
+
+      test('foreign hover reports the resolved placeholder position behind a static item', () {
+        controller.dispose();
+        controller = DashboardControllerImpl(
+          initialSlotCount: 4,
+          initialLayout: const [
+            LayoutItem(id: 'c', x: 0, y: 0, w: 2, h: 2, isStatic: true),
+          ],
+        );
+        controller.showPlaceholder(x: 0, y: 1, w: 2, h: 2, preserveHoverPosition: true);
+        final item = controller.layout.value.firstWhere((i) => i.id == '__placeholder__');
+        expect(item.y, 2);
+        expect(controller.currentDragPlaceholder!.y, 2);
+      });
+
+      test('horizontal foreign hover keeps the target column until drop', () {
+        controller.dispose();
+        controller = DashboardControllerImpl(
+          initialSlotCount: 2,
+          initialLayout: const [LayoutItem(id: 'c', x: 0, y: 0, w: 2, h: 2)],
+        )
+          ..setScrollDirection(Axis.horizontal)
+          ..setCompactionType(CompactType.horizontal);
+        controller.showPlaceholder(x: 1, y: 0, w: 2, h: 2, preserveHoverPosition: true);
+        LayoutItem item(String id) => controller.layout.value.firstWhere((i) => i.id == id);
+        expect(item('__placeholder__').x, 1);
+        expect(controller.currentDragPlaceholder!.x, 1);
+        expect(item('c').x, 3);
+
+        controller.onDropExternalItem(
+          template: const LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+        );
+        expect(item('a').x, 0);
+        expect(item('c').x, 2);
+      });
+
+      test('horizontal foreign placeholder pushes right on hover and drop', () {
+        controller.dispose();
+        controller = DashboardControllerImpl(
+          initialSlotCount: 1,
+          initialLayout: const [
+            LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1),
+            LayoutItem(id: 'b', x: 1, y: 0, w: 1, h: 1),
+            LayoutItem(id: 'c', x: 2, y: 0, w: 1, h: 1),
+          ],
+        )
+          ..setScrollDirection(Axis.horizontal)
+          ..setCompactionType(CompactType.horizontal);
+
+        void expectAt(String id, int x) {
+          final item = controller.layout.value.firstWhere((item) => item.id == id);
+          expect((item.x, item.y), (x, 0), reason: id);
+        }
+
+        controller.showPlaceholder(x: 1, y: 0, w: 1, h: 1);
+        expectAt('a', 0);
+        expectAt('__placeholder__', 1);
+        expectAt('b', 2);
+        expectAt('c', 3);
+
+        controller.showPlaceholder(x: 0, y: 0, w: 1, h: 1);
+        expectAt('__placeholder__', 0);
+        expectAt('a', 1);
+        expectAt('b', 2);
+        expectAt('c', 3);
+
+        final placed = controller.onDropExternalItem(
+          template: const LayoutItem(id: 'foreign', x: 0, y: 0, w: 1, h: 1),
+        );
+        expect(placed, isNotNull);
+        expectAt('foreign', 0);
+        expectAt('a', 1);
+        expectAt('b', 2);
+        expectAt('c', 3);
+      });
+
       test('showPlaceholder() adds a placeholder item to the layout', () {
         expect(controller.layout.value.any((i) => i.id == '__placeholder__'), isFalse);
 
@@ -628,7 +993,7 @@ void main() {
 
       group('with vertical scroll (default)', () {
         test('should resize from topRight handle correctly', () {
-          // Dragging right by 1 slot and up by 1 slot
+          // Width may grow, but height cannot grow against vertical compaction.
           const delta = Offset(
             1 * (slotWidth + crossAxisSpacing),
             -1 * (slotHeight + mainAxisSpacing),
@@ -646,9 +1011,9 @@ void main() {
 
           final resizedItem = controller.layout.value.first;
           expect(resizedItem.w, 5); // w: 4 + 1
-          expect(resizedItem.h, 5); // h: 4 + 1
+          expect(resizedItem.h, 4);
           expect(resizedItem.x, 2); // x should not change
-          expect(resizedItem.y, 1); // y: 2 - 1
+          expect(resizedItem.y, 2);
         });
 
         test('should resize from bottomLeft handle correctly', () {
@@ -676,7 +1041,7 @@ void main() {
         });
 
         test('should resize from topLeft handle correctly', () {
-          // Dragging left by 1 slot and up by 1 slot
+          // The left edge may grow; the top edge remains anchored.
           const delta = Offset(
             -1 * (slotWidth + crossAxisSpacing),
             -1 * (slotHeight + mainAxisSpacing),
@@ -694,9 +1059,9 @@ void main() {
 
           final resizedItem = controller.layout.value.first;
           expect(resizedItem.w, 5); // w: 4 + 1
-          expect(resizedItem.h, 5); // h: 4 + 1
+          expect(resizedItem.h, 4);
           expect(resizedItem.x, 1); // x: 2 - 1
-          expect(resizedItem.y, 1); // y: 2 - 1
+          expect(resizedItem.y, 2);
         });
 
         test('should clamp position and width when resizing past left edge', () {
@@ -780,6 +1145,9 @@ void main() {
         });
 
         test('should clamp position and height when resizing past top edge', () {
+          controller
+            ..setCompactionType(CompactType.none)
+            ..onResizeStart('a');
           // Try dragging up by 3 slots from y=2
           const delta = Offset(0, -3 * (slotHeight + mainAxisSpacing));
 
@@ -867,6 +1235,60 @@ void main() {
       expect(controller.layout.value.first.y, 1);
     });
 
+    test('horizontal drag fills a vacated slot when the next item fits', () {
+      controller.dispose();
+      controller = DashboardControllerImpl(
+        initialSlotCount: 1,
+        initialLayout: const [
+          LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1),
+          LayoutItem(id: 'b', x: 1, y: 0, w: 1, h: 1),
+        ],
+      )
+        ..setScrollDirection(Axis.horizontal)
+        ..setCompactionType(CompactType.horizontal)
+        ..onDragStart('a')
+        ..onDragUpdate(
+          'a',
+          const Offset(100, 0),
+          slotWidth: 100,
+          slotHeight: 100,
+          mainAxisSpacing: 0,
+          crossAxisSpacing: 0,
+        );
+
+      final a = controller.layout.value.firstWhere((item) => item.id == 'a');
+      final b = controller.layout.value.firstWhere((item) => item.id == 'b');
+      expect((a.x, a.y), (1, 0));
+      expect((b.x, b.y), (0, 0));
+    });
+
+    test('horizontal drag pushes right when the next item cannot fit the vacated slot', () {
+      controller.dispose();
+      controller = DashboardControllerImpl(
+        initialSlotCount: 1,
+        initialLayout: const [
+          LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1),
+          LayoutItem(id: 'b', x: 1, y: 0, w: 2, h: 1),
+        ],
+      )
+        ..setScrollDirection(Axis.horizontal)
+        ..setCompactionType(CompactType.horizontal)
+        ..onDragStart('a')
+        ..onDragUpdate(
+          'a',
+          const Offset(100, 0),
+          slotWidth: 100,
+          slotHeight: 100,
+          mainAxisSpacing: 0,
+          crossAxisSpacing: 0,
+        );
+
+      final a = controller.layout.value.firstWhere((item) => item.id == 'a');
+      final b = controller.layout.value.firstWhere((item) => item.id == 'b');
+      expect((a.x, a.y), (1, 0));
+      expect((b.x, b.y), (2, 0));
+    });
+
     test('onResizeUpdate handles ALL resize handles', () {
       controller.dispose();
       controller = DashboardControllerImpl(
@@ -885,17 +1307,20 @@ void main() {
         controller.onResizeStart('1');
       }
 
-      // Test TOP (Should change Y and H)
+      // Test TOP shrinking before compaction on release.
       start(ResizeHandle.top);
       controller.onResizeUpdate(
         '1',
         ResizeHandle.top,
-        const Offset(0, -slotSize), // Drag up 1 slot
-        slotWidth: slotSize, slotHeight: slotSize, mainAxisSpacing: 0, crossAxisSpacing: 0,
+        const Offset(0, slotSize),
+        slotWidth: slotSize,
+        slotHeight: slotSize,
+        mainAxisSpacing: 0,
+        crossAxisSpacing: 0,
       );
       var item = controller.layout.value.first;
-      expect(item.y, 1, reason: 'Top handle should decrease Y');
-      expect(item.h, 3, reason: 'Top handle should increase H');
+      expect(item.y, 3);
+      expect(item.h, 1);
 
       // Test LEFT (Should change X and W)
       start(ResizeHandle.left);
@@ -1415,6 +1840,167 @@ void main() {
       );
     });
 
+    group('live drag compaction', () {
+      test('fills the vacated vertical space while retaining the dragged position and rollback',
+          () {
+        var notifications = 0;
+        final controller = DashboardControllerImpl(
+          initialSlotCount: 4,
+          initialLayout: const [
+            LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+            LayoutItem(id: 'b', x: 0, y: 2, w: 2, h: 2),
+          ],
+          onLayoutChanged: (_, __) => notifications++,
+        );
+        addTearDown(controller.dispose);
+        final original = List<LayoutItem>.of(controller.layout.value);
+        controller.onDragStart('a');
+        controller.onDragUpdate(
+          'a',
+          const Offset(200, 0),
+          slotWidth: 100,
+          slotHeight: 100,
+          mainAxisSpacing: 0,
+          crossAxisSpacing: 0,
+        );
+        LayoutItem item(String id) => controller.layout.value.firstWhere((i) => i.id == id);
+        expect((item('a').x, item('a').y), (2, 0));
+        expect(item('b').y, 0);
+        expect(item('b').moved, isTrue);
+        expect(notifications, 0);
+        controller.cancelInteraction();
+        expect(controller.layout.value, original);
+        expect(notifications, 0);
+      });
+
+      test('fills the vacated horizontal space while retaining the dragged position', () {
+        final controller = DashboardControllerImpl(
+          initialSlotCount: 4,
+          initialLayout: const [
+            LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+            LayoutItem(id: 'b', x: 2, y: 0, w: 2, h: 2),
+          ],
+        )
+          ..setScrollDirection(Axis.horizontal)
+          ..setCompactionType(CompactType.horizontal);
+        addTearDown(controller.dispose);
+        controller.onDragStart('a');
+        controller.onDragUpdate(
+          'a',
+          const Offset(0, 200),
+          slotWidth: 100,
+          slotHeight: 100,
+          mainAxisSpacing: 0,
+          crossAxisSpacing: 0,
+        );
+        LayoutItem item(String id) => controller.layout.value.firstWhere((i) => i.id == id);
+        expect((item('a').x, item('a').y), (0, 2));
+        expect(item('b').x, 0);
+      });
+
+      test('compacts after a downward drag and recomputes when returning', () {
+        final controller = DashboardControllerImpl(
+          initialSlotCount: 2,
+          initialLayout: const [
+            LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+            LayoutItem(id: 'b', x: 0, y: 2, w: 2, h: 2),
+          ],
+        );
+        addTearDown(controller.dispose);
+        controller.onDragStart('a');
+        void dragTo(double y) => controller.onDragUpdate(
+              'a',
+              Offset(0, y),
+              slotWidth: 100,
+              slotHeight: 100,
+              mainAxisSpacing: 0,
+              crossAxisSpacing: 0,
+            );
+        LayoutItem item(String id) => controller.layout.value.firstWhere((i) => i.id == id);
+        dragTo(300);
+        expect(item('a').y, 3);
+        expect(item('b').y, 0);
+        expect(item('a').isStatic, isFalse);
+        dragTo(0);
+        expect(item('a').y, 0);
+        expect(item('b').y, 2);
+      });
+
+      test('keeps every item in a selected cluster fixed during compaction', () {
+        final controller = DashboardControllerImpl(
+          initialSlotCount: 4,
+          initialLayout: const [
+            LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1),
+            LayoutItem(id: 'b', x: 1, y: 0, w: 1, h: 1),
+            LayoutItem(id: 'c', x: 0, y: 1, w: 2, h: 1),
+          ],
+        );
+        addTearDown(controller.dispose);
+        controller
+          ..toggleSelection('a')
+          ..toggleSelection('b', multi: true)
+          ..onDragStart('a')
+          ..onDragUpdate(
+            'a',
+            const Offset(200, 200),
+            slotWidth: 100,
+            slotHeight: 100,
+            mainAxisSpacing: 0,
+            crossAxisSpacing: 0,
+          );
+        LayoutItem item(String id) => controller.layout.value.firstWhere((i) => i.id == id);
+        expect((item('a').x, item('a').y), (2, 2));
+        expect((item('b').x, item('b').y), (3, 2));
+        expect(item('c').y, 0);
+        expect(item('a').isStatic || item('b').isStatic, isFalse);
+      });
+
+      test('free placement does not compact vacated space', () {
+        final controller = DashboardControllerImpl(
+          initialSlotCount: 4,
+          initialLayout: const [
+            LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+            LayoutItem(id: 'b', x: 0, y: 2, w: 2, h: 2),
+          ],
+        )..setCompactionType(CompactType.none);
+        addTearDown(controller.dispose);
+        controller.onDragStart('a');
+        controller.onDragUpdate(
+          'a',
+          const Offset(200, 0),
+          slotWidth: 100,
+          slotHeight: 100,
+          mainAxisSpacing: 0,
+          crossAxisSpacing: 0,
+        );
+        expect(controller.layout.value.firstWhere((i) => i.id == 'b').y, 2);
+      });
+
+      test('does not compact through a static barrier', () {
+        final controller = DashboardControllerImpl(
+          initialSlotCount: 2,
+          initialLayout: const [
+            LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 2),
+            LayoutItem(id: 'barrier', x: 0, y: 2, w: 1, h: 1, isStatic: true),
+            LayoutItem(id: 'b', x: 0, y: 3, w: 1, h: 1),
+          ],
+        );
+        addTearDown(controller.dispose);
+        controller
+          ..onDragStart('a')
+          ..onDragUpdate(
+            'a',
+            const Offset(100, 0),
+            slotWidth: 100,
+            slotHeight: 100,
+            mainAxisSpacing: 0,
+            crossAxisSpacing: 0,
+          );
+        expect(controller.layout.value.firstWhere((i) => i.id == 'barrier').y, 2);
+        expect(controller.layout.value.firstWhere((i) => i.id == 'b').y, 3);
+      });
+    });
+
     tearDown(() => controller.dispose());
 
     test('initializes with correct values', () {
@@ -1452,6 +2038,15 @@ void main() {
         // Remove 'a'
         controller.toggleSelection('a', multi: true);
         expect(controller.selectedItemIds.value, {'b'});
+      });
+
+      test('disabled multi-selection replaces the previous selection', () {
+        final single = DashboardController(allowMultiSelect: false);
+        addTearDown(single.dispose);
+        single
+          ..toggleSelection('a', multi: true)
+          ..toggleSelection('b', multi: true);
+        expect(single.selectedItemIds.value, {'b'});
       });
 
       test('clearSelection() empties the set', () {
@@ -1918,15 +2513,8 @@ void main() {
     });
   });
 
-  // Regressions for two cross-grid UX defects:
-  //
-  //    `beginCrossGridExit` compacted the source grid immediately, shifting
-  //    everything under the pointer while the session was still targeting
-  //    grids whose geometry depends on the source layout (a nested child
-  //    inside a sibling item "ran away" from the drag). The source now keeps
-  //    a frozen hole; compaction runs once at `finishCrossGridExit`.
-  group('beginCrossGridExit — frozen hole', () {
-    test('the source layout keeps its geometry during the exit window', () {
+  group('beginCrossGridExit — live compaction', () {
+    test('the source fills the vacated space before the exit is committed', () {
       final controller = DashboardController(
         initialSlotCount: 4,
         initialLayout: const [
@@ -1940,14 +2528,27 @@ void main() {
       final removed = controller.internal.beginCrossGridExit({'a'});
       expect(removed.single.id, 'a');
 
-      // 'b' sat below 'a': with the old immediate compaction it was pulled
-      // up to (0,0), moving under the pointer mid-session. It must stay put.
       final b = controller.layout.value.firstWhere((i) => i.id == 'b');
-      expect(b.y, 2, reason: 'the exit hole must freeze the source geometry');
+      expect(b.y, 0);
       expect(controller.layout.value.length, 2);
     });
 
-    test('movedAway collapses the hole exactly once, firing onLayoutChanged', () {
+    test('horizontal compaction fills the vacated column before drop', () {
+      final controller = DashboardController(
+        initialSlotCount: 2,
+        initialLayout: const [
+          LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+          LayoutItem(id: 'b', x: 2, y: 0, w: 2, h: 2),
+        ],
+      )..setCompactionType(CompactType.horizontal);
+      addTearDown(controller.dispose);
+      controller.internal.beginCrossGridExit({'a'});
+      expect(controller.layout.value.single.x, 0);
+      controller.internal.finishCrossGridExit(outcome: CrossGridExitOutcome.canceled);
+      expect(controller.layout.value.firstWhere((i) => i.id == 'b').x, 2);
+    });
+
+    test('movedAway commits the compacted layout and fires onLayoutChanged', () {
       var events = 0;
       final controller = DashboardController(
         initialSlotCount: 4,
@@ -1962,13 +2563,14 @@ void main() {
       // onLayoutChanged unconditionally, which would offset the count below.
       addTearDown(controller.dispose);
 
-      controller.internal
-        ..beginCrossGridExit({'a'})
-        ..finishCrossGridExit(outcome: CrossGridExitOutcome.movedAway);
+      controller.internal.beginCrossGridExit({'a'});
+      expect(controller.layout.value.single.y, 0);
+      expect(events, 0);
+      controller.internal.finishCrossGridExit(outcome: CrossGridExitOutcome.movedAway);
 
       final b = controller.layout.value.single;
       expect(b.id, 'b');
-      expect(b.y, 0, reason: 'compaction is deferred to the commit');
+      expect(b.y, 0);
       expect(events, 1);
     });
 
@@ -1985,13 +2587,14 @@ void main() {
       // Same note as above: vertical is already the default.
       addTearDown(controller.dispose);
 
-      controller.internal
-        ..beginCrossGridExit({'a'})
-        ..finishCrossGridExit(outcome: CrossGridExitOutcome.canceled);
+      controller.internal.beginCrossGridExit({'a'});
+      expect(controller.layout.value.single.y, 0);
+      controller.internal.finishCrossGridExit(outcome: CrossGridExitOutcome.canceled);
 
       expect(controller.layout.value.length, 2);
       final a = controller.layout.value.firstWhere((i) => i.id == 'a');
       expect((a.x, a.y), (0, 0));
+      expect(controller.layout.value.firstWhere((i) => i.id == 'b').y, 2);
       expect(events, 0);
     });
   });

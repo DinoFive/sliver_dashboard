@@ -904,8 +904,8 @@ void main() {
   });
 
   group('Cross-grid placeholder anchoring', () {
-    // `_showPlaceholderAt` places the tile's TOP-LEFT in the cell under
-    // the point it receives. That is right for the DragTarget path — Flutter's
+    // `_showPlaceholderAt` places the tile's TOP-LEFT near the point it
+    // receives. That is right for the DragTarget path — Flutter's
     // `DragTargetDetails.offset` IS the feedback's top-left — but the cross-grid
     // path fed it the PROBE point, so a tile grabbed at its centre dropped its
     // shadow one grab-offset down-right of the floating proxy. Invisible with
@@ -996,9 +996,9 @@ void main() {
         await tester.pump();
 
         // The tile is 2x2 in B as well (same slot size), so its top-left sits at
-        // (250 - 100, 250 - 100) = (150, 150) => cell (1, 1). Fed the raw
+        // (240 - 100, 240 - 100) = (140, 140) => cell (1, 1). Fed the raw
         // pointer, the old code produced cell (2, 2).
-        await gesture.moveTo(inTargetGrid);
+        await gesture.moveTo(inTargetGrid - const Offset(10, 10));
         await tester.pump();
 
         final placeholder = gridB.layout.value.firstWhere((i) => i.id == '__placeholder__');

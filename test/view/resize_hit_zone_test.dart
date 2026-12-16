@@ -255,6 +255,7 @@ void main() {
       double resizeHandleSide = 36,
       ResizeZoneResolver? resolver,
       DashboardGuidance? guidance,
+      DashboardItemInteractionCallback? onResizeStart,
       double width = 400,
     }) async {
       final controller = DashboardController(initialSlotCount: 12, initialLayout: layout)
@@ -278,7 +279,10 @@ void main() {
                 resizeZoneResolver: resolver,
                 guidance: guidance,
                 onItemDragStart: (item) => events.add('drag:${item.id}'),
-                onItemResizeStart: (item) => events.add('resize:${item.id}'),
+                onItemResizeStart: (item) {
+                  events.add('resize:${item.id}');
+                  onResizeStart?.call(item);
+                },
                 itemBuilder: (_, item) => SizedBox.expand(key: ValueKey('tile-${item.id}')),
               ),
             ),
@@ -300,6 +304,84 @@ void main() {
 
     Rect tileRect(WidgetTester tester, String id) =>
         tester.getRect(find.byKey(ValueKey('tile-$id')));
+
+    testWidgets('the controller exposes each active handle until release or cancellation',
+        (tester) async {
+      await runOnDesktop(() async {
+        late DashboardController controller;
+        final seenAtStart = <ResizeHandle?>[];
+        final grid = await pumpGrid(
+          tester,
+          layout: const [LayoutItem(id: 'a', x: 0, y: 0, w: 4, h: 4)],
+          onResizeStart: (_) => seenAtStart.add(controller.activeResizeHandle.value),
+        );
+        controller = grid.controller;
+        final rect = tileRect(tester, 'a');
+        final positions = <ResizeHandle, Offset>{
+          ResizeHandle.topLeft: rect.topLeft + const Offset(3, 3),
+          ResizeHandle.top: rect.topCenter + const Offset(0, 3),
+          ResizeHandle.topRight: rect.topRight + const Offset(-3, 3),
+          ResizeHandle.left: rect.centerLeft + const Offset(3, 0),
+          ResizeHandle.right: rect.centerRight + const Offset(-3, 0),
+          ResizeHandle.bottomLeft: rect.bottomLeft + const Offset(3, -3),
+          ResizeHandle.bottom: rect.bottomCenter + const Offset(0, -3),
+          ResizeHandle.bottomRight: rect.bottomRight + const Offset(-3, -3),
+        };
+        for (final entry in positions.entries) {
+          final gesture = await tester.startGesture(entry.value, kind: PointerDeviceKind.mouse);
+          await tester.pump();
+          expect(grid.controller.activeResizeHandle.value, entry.key);
+          expect(seenAtStart.last, entry.key);
+          expect(grid.controller.activeItemId.value, 'a');
+          if (entry.key == ResizeHandle.topLeft) {
+            await gesture.cancel();
+          } else {
+            await gesture.up();
+          }
+          await gesture.removePointer();
+          await tester.pump();
+          expect(grid.controller.activeResizeHandle.value, isNull);
+        }
+      });
+    });
+
+    testWidgets('the top handle remains usable for shrinking under vertical compaction',
+        (tester) async {
+      await runOnDesktop(() async {
+        final grid = await pumpGrid(
+          tester,
+          layout: const [LayoutItem(id: 'a', x: 0, y: 2, w: 2, h: 2)],
+        );
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is ResizeHandleWidget && widget.handle == ResizeHandle.top,
+          ),
+          findsOneWidget,
+        );
+        final start = tileRect(tester, 'a').topCenter + const Offset(0, 3);
+        final gesture = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+        await gesture.moveTo(start - const Offset(0, 30));
+        await tester.pump();
+        expect(grid.events, ['resize:a']);
+        expect(
+          (grid.controller.layout.value.single.y, grid.controller.layout.value.single.h),
+          (2, 2),
+        );
+        await gesture.moveTo(start + const Offset(0, 30));
+        await tester.pump();
+        expect(
+          (grid.controller.layout.value.single.y, grid.controller.layout.value.single.h),
+          (3, 1),
+        );
+        await gesture.up();
+        await gesture.removePointer();
+        await tester.pumpAndSettle();
+        expect(
+          (grid.controller.layout.value.single.y, grid.controller.layout.value.single.h),
+          (0, 1),
+        );
+      });
+    });
 
     testWidgets('a tile smaller than 2 x resizeHandleSide is dragged from its centre',
         (tester) async {

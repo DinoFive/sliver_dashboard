@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:sliver_dashboard/src/controller/dashboard_controller_impl.dart';
 import 'package:sliver_dashboard/src/controller/dashboard_controller_interface.dart';
@@ -211,6 +212,12 @@ abstract class CrossGridDragTarget {
   bool isPointInsideSliver(Offset globalPosition);
 }
 
+/// A drag source that can re-evaluate its target after a page moves.
+abstract class PageViewDragTarget {
+  /// Re-evaluates the active drag using its last pointer position.
+  void refreshPageViewDrag();
+}
+
 /// A live registration of a grid inside a [DashboardNestedScope].
 class NestedGridRegistration {
   /// Creates a registration entry.
@@ -266,7 +273,29 @@ class DashboardNestedCoordinator {
     this.customProjectionCallback,
     this.hoverJitterTolerance = 4.0,
     this.canAcceptItem,
+    this.pageViewDragEnabled = false,
   });
+
+  /// Whether page scrolling re-evaluates an active drag.
+  bool pageViewDragEnabled;
+
+  final ValueNotifier<bool> _pageViewDragActive = ValueNotifier(false);
+
+  /// Whether a page-view drag currently owns the pointer.
+  ValueListenable<bool> get pageViewDragActive => _pageViewDragActive;
+
+  /// Marks a claimed pointer as a page-view item drag.
+  void beginPageViewDrag(CrossGridDragTarget owner) {
+    if (pageViewDragEnabled && identical(_pointerOwner, owner)) {
+      _pageViewDragActive.value = true;
+    }
+  }
+
+  /// Re-evaluates a drag after a page viewport has moved.
+  void refreshPageViewDrag() {
+    final Object? owner = _pointerOwner;
+    if (owner is PageViewDragTarget) owner.refreshPageViewDrag();
+  }
 
   /// Business filter deciding which items each grid of the tree accepts.
   ///
@@ -827,7 +856,10 @@ class DashboardNestedCoordinator {
 
   /// Releases the pointer claim if held by [owner].
   void releasePointer(CrossGridDragTarget owner) {
-    if (identical(_pointerOwner, owner)) _pointerOwner = null;
+    if (identical(_pointerOwner, owner)) {
+      _pointerOwner = null;
+      _pageViewDragActive.value = false;
+    }
   }
 
   /// Whether a grid other than [me] already handles the active pointer.
@@ -852,7 +884,7 @@ class DashboardNestedCoordinator {
   /// Unregisters a grid. Called by the overlay on dispose.
   void unregister(CrossGridDragTarget target) {
     _registrations.removeWhere((r) => identical(r.target, target));
-    if (identical(_pointerOwner, target)) _pointerOwner = null;
+    releasePointer(target);
     if (_session != null && identical(_session!.origin, target)) {
       // The source grid died mid-session (e.g. its subtree was disposed):
       // drop the proxy and abandon the session; nothing to restore into.
@@ -1494,6 +1526,7 @@ class DashboardNestedCoordinator {
     _registrations.clear();
     _pendingChildGrids.clear();
     _childLinks.clear();
+    _pageViewDragActive.dispose();
   }
 }
 
@@ -1585,7 +1618,11 @@ class DashboardNestedScope extends StatefulWidget {
     this.customProjectionCallback,
     this.hoverJitterTolerance = 4.0,
     this.canAcceptItem,
+    this.pageViewDragEnabled = false,
   });
+
+  /// Enables cross-page drag updates when a descendant PageView scrolls.
+  final bool pageViewDragEnabled;
 
   /// The subtree containing the dashboards.
   final Widget child;
@@ -1697,7 +1734,8 @@ class _DashboardNestedScopeState extends State<DashboardNestedScope> {
       ..projectionPolicy = widget.projectionPolicy
       ..customProjectionCallback = widget.customProjectionCallback
       ..hoverJitterTolerance = widget.hoverJitterTolerance
-      ..canAcceptItem = widget.canAcceptItem;
+      ..canAcceptItem = widget.canAcceptItem
+      ..pageViewDragEnabled = widget.pageViewDragEnabled;
   }
 
   @override
@@ -1710,7 +1748,18 @@ class _DashboardNestedScopeState extends State<DashboardNestedScope> {
   Widget build(BuildContext context) {
     return _DashboardNestedScopeProvider(
       coordinator: _coordinator,
-      child: widget.child,
+      pageViewDragEnabled: widget.pageViewDragEnabled,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (widget.pageViewDragEnabled && notification.metrics is PageMetrics) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _coordinator.refreshPageViewDrag();
+            });
+          }
+          return false;
+        },
+        child: widget.child,
+      ),
     );
   }
 }
@@ -1718,14 +1767,17 @@ class _DashboardNestedScopeState extends State<DashboardNestedScope> {
 class _DashboardNestedScopeProvider extends InheritedWidget {
   const _DashboardNestedScopeProvider({
     required this.coordinator,
+    required this.pageViewDragEnabled,
     required super.child,
   });
 
   final DashboardNestedCoordinator coordinator;
+  final bool pageViewDragEnabled;
 
   @override
   bool updateShouldNotify(_DashboardNestedScopeProvider oldWidget) =>
-      !identical(coordinator, oldWidget.coordinator);
+      !identical(coordinator, oldWidget.coordinator) ||
+      pageViewDragEnabled != oldWidget.pageViewDragEnabled;
 }
 
 /// Serializable payload of one nested grid: its layout and (optionally) its

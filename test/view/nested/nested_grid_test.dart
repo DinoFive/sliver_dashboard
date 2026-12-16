@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sliver_dashboard/sliver_dashboard.dart';
 import 'package:sliver_dashboard/src/controller/utility.dart';
+import 'package:sliver_dashboard/src/view/dashboard_item_widget.dart';
 
 import '../../test_helpers.dart';
 
@@ -35,6 +36,7 @@ void main() {
     Widget buildTwoGrids({
       DashboardItemMovedToGridCallback? onMoved,
       DashboardNestedCoordinator? coordinator,
+      DashboardItemStyle itemStyle = DashboardItemStyle.defaultStyle,
     }) {
       return MaterialApp(
         home: Scaffold(
@@ -47,6 +49,7 @@ void main() {
                   height: 250,
                   child: Dashboard<String>(
                     controller: gridA,
+                    itemStyle: itemStyle,
                     itemBuilder: (context, item) =>
                         ColoredBox(color: Colors.blue, child: Text('A-${item.id}')),
                   ),
@@ -66,6 +69,31 @@ void main() {
         ),
       );
     }
+
+    testWidgets('cross-grid proxy uses the source active decoration', (tester) async {
+      await runOnDesktop(() async {
+        const active = BoxDecoration(
+          border: Border(bottom: BorderSide(color: Colors.green, width: 5)),
+        );
+        await tester.pumpWidget(
+          buildTwoGrids(itemStyle: const DashboardItemStyle(activeDecoration: active)),
+        );
+        await tester.pumpAndSettle();
+        final gesture = await tester.startGesture(tester.getCenter(find.text('A-a1')));
+        await gesture.moveBy(const Offset(0, 10));
+        await tester.pump();
+        await gesture.moveTo(tester.getCenter(find.text('B-b1')) + const Offset(0, 60));
+        await tester.pump();
+        expect(gridA.layout.value.any((item) => item.id == 'a1'), isFalse);
+        expect(
+          find.byWidgetPredicate((widget) => widget is DecoratedBox && widget.decoration == active),
+          findsOneWidget,
+        );
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+        expect(gridA.layout.value.any((item) => item.id == 'a1'), isTrue);
+      });
+    });
 
     testWidgets('dragging a1 from grid A into grid B moves it, preserving constraints',
         (tester) async {
@@ -112,6 +140,336 @@ void main() {
         expect(identical(movedFrom, gridA), isTrue);
         expect(identical(movedTo, gridB), isTrue);
       });
+    });
+
+    testWidgets('a second finger pages while a stationary drag enters the new grid',
+        (tester) async {
+      final pageController = PageController();
+      addTearDown(pageController.dispose);
+      final coordinator = DashboardNestedCoordinator();
+      addTearDown(coordinator.dispose);
+      var movedCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: Scaffold(
+            body: DashboardNestedScope(
+              coordinator: coordinator,
+              pageViewDragEnabled: true,
+              onItemMovedToGrid: (_, __, ___) => movedCalls++,
+              child: PageView(
+                controller: pageController,
+                children: [
+                  Dashboard<String>(
+                    controller: gridA,
+                    itemBuilder: (_, item) => Text('A-${item.id}'),
+                  ),
+                  Dashboard<String>(
+                    controller: gridB,
+                    itemBuilder: (_, item) => Text('B-${item.id}'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dragPosition = tester.getCenter(find.text('A-a1'));
+      final drag = await tester.startGesture(dragPosition, pointer: 1);
+      await drag.moveBy(const Offset(2, 0));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(gridA.isDragging.value, isTrue);
+      final page = await tester.startGesture(const Offset(700, 500), pointer: 2);
+      await page.moveTo(const Offset(650, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      await page.moveTo(const Offset(200, 500));
+      await tester.pump(const Duration(milliseconds: 100));
+      await page.up();
+      await tester.pumpAndSettle();
+
+      expect(pageController.page, 1);
+      expect(coordinator.sessionActive, isTrue);
+      expect(movedCalls, 0);
+      expect(
+        gridB.layout.value.any((item) => item.id == '__placeholder__'),
+        isTrue,
+        reason: 'target ${coordinator.targetAt(dragPosition)?.target.controller == gridB}, '
+            'registered ${coordinator.registrationOf(gridB) != null}, '
+            'contains ${coordinator.registrationOf(gridB)?.target.isPointInsideSliver(dragPosition)}, '
+            'source contains ${coordinator.registrationOf(gridA)?.target.isPointInsideSliver(dragPosition)}, '
+            'accept ${coordinator.registrationOf(gridB)?.target.canAcceptCrossGridItems}, '
+            'position $dragPosition, layout ${gridB.layout.value}',
+      );
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(gridA.layout.value.any((item) => item.id == 'a1'), isFalse);
+      final landed = gridB.layout.value.firstWhere((item) => item.id == 'a1');
+      expect(landed.minW, 2);
+      expect(landed.maxW, 3);
+      expect(movedCalls, 1);
+    });
+
+    testWidgets('cross-page preview preserves the collision gap until drop', (tester) async {
+      gridA.layout.value = [const LayoutItem(id: 'a1', x: 0, y: 0, w: 2, h: 2)];
+      gridB.layout.value = [const LayoutItem(id: 'b1', x: 0, y: 0, w: 2, h: 2)];
+      var movedCalls = 0;
+      final pageController = PageController();
+      addTearDown(pageController.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: Scaffold(
+            body: DashboardNestedScope(
+              pageViewDragEnabled: true,
+              onItemMovedToGrid: (_, __, ___) => movedCalls++,
+              child: PageView(
+                controller: pageController,
+                children: [
+                  Dashboard<String>(
+                    controller: gridA,
+                    itemBuilder: (_, item) => Text('A-${item.id}'),
+                  ),
+                  Dashboard<String>(
+                    controller: gridB,
+                    itemBuilder: (_, item) => Text('B-${item.id}'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final drag = await tester.startGesture(tester.getCenter(find.text('A-a1')), pointer: 1);
+      await tester.pump(const Duration(milliseconds: 600));
+      final page = await tester.startGesture(const Offset(700, 500), pointer: 2);
+      await page.moveTo(const Offset(650, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      await page.moveTo(const Offset(200, 500));
+      await tester.pump(const Duration(milliseconds: 100));
+      await page.up();
+      await tester.pumpAndSettle();
+      expect(pageController.page, 1);
+      await drag.moveBy(const Offset(0, 150));
+      await tester.pump();
+
+      LayoutItem item(String id) => gridB.layout.value.firstWhere((i) => i.id == id);
+      expect(item('__placeholder__').y, 1);
+      expect(gridB.currentDragPlaceholder!.y, 1);
+      expect(item('b1').y, 3);
+      expect(movedCalls, 0);
+      await tester.pumpAndSettle();
+      final preview = find.ancestor(of: find.text('A-a1'), matching: find.byType(DashboardItem));
+      final pageTop = tester.getTopLeft(find.byType(PageView)).dy;
+      expect(tester.getRect(preview).bottom, lessThanOrEqualTo(pageTop + item('b1').y * 202));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(item('a1').y, 0);
+      expect(item('b1').y, 2);
+      expect(movedCalls, 1);
+    });
+
+    testWidgets('cancel after paging restores the source and clears the empty target',
+        (tester) async {
+      gridB.layout.value = [];
+      final pageController = PageController();
+      addTearDown(pageController.dispose);
+      final coordinator = DashboardNestedCoordinator();
+      addTearDown(coordinator.dispose);
+      var movedCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: Scaffold(
+            body: DashboardNestedScope(
+              coordinator: coordinator,
+              pageViewDragEnabled: true,
+              onItemMovedToGrid: (_, __, ___) => movedCalls++,
+              child: PageView(
+                controller: pageController,
+                children: [
+                  Dashboard<String>(
+                    controller: gridA,
+                    itemBuilder: (_, item) => Text('A-${item.id}'),
+                  ),
+                  Dashboard<String>(
+                    controller: gridB,
+                    itemBuilder: (_, item) => Text('B-${item.id}'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final original = List<LayoutItem>.of(gridA.layout.value);
+      final drag = await tester.startGesture(tester.getCenter(find.text('A-a1')), pointer: 1);
+      await tester.pump(const Duration(milliseconds: 600));
+      await drag.moveTo(const Offset(200, 450));
+      await tester.pump();
+      final page = await tester.startGesture(const Offset(700, 500), pointer: 2);
+      await page.moveTo(const Offset(650, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      await page.moveTo(const Offset(200, 500));
+      await tester.pump(const Duration(milliseconds: 100));
+      await page.up();
+      await tester.pumpAndSettle();
+
+      expect(coordinator.pageViewDragActive.value, isTrue);
+      expect(gridB.layout.value.any((item) => item.id == '__placeholder__'), isTrue);
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(gridA.layout.value, original);
+      expect(gridB.layout.value, isEmpty);
+      expect(coordinator.pageViewDragActive.value, isFalse);
+      expect(movedCalls, 0);
+    });
+
+    testWidgets('returning to the source page restores the item without a move callback',
+        (tester) async {
+      gridA.layout.value = [
+        ...gridA.layout.value,
+        const LayoutItem(id: 'a3', x: 0, y: 1, w: 2, h: 1),
+      ];
+      final pageController = PageController();
+      addTearDown(pageController.dispose);
+      var movedCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: Scaffold(
+            body: DashboardNestedScope(
+              pageViewDragEnabled: true,
+              onItemMovedToGrid: (_, __, ___) => movedCalls++,
+              child: PageView(
+                controller: pageController,
+                children: [
+                  Dashboard<String>(
+                    controller: gridA,
+                    itemBuilder: (_, item) => Text('A-${item.id}'),
+                  ),
+                  Dashboard<String>(
+                    controller: gridB,
+                    itemBuilder: (_, item) => Text('B-${item.id}'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final drag = await tester.startGesture(tester.getCenter(find.text('A-a1')), pointer: 1);
+      await tester.pump(const Duration(milliseconds: 600));
+      final forward = await tester.startGesture(const Offset(700, 500), pointer: 2);
+      await forward.moveTo(const Offset(650, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      await forward.moveTo(const Offset(200, 500));
+      await tester.pump(const Duration(milliseconds: 100));
+      await forward.up();
+      await tester.pumpAndSettle();
+      expect(pageController.page, 1);
+      expect(gridB.layout.value.any((item) => item.id == '__placeholder__'), isTrue);
+      expect(gridA.layout.value.firstWhere((item) => item.id == 'a3').y, 0);
+
+      final back = await tester.startGesture(const Offset(100, 500), pointer: 3);
+      await back.moveTo(const Offset(150, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      await back.moveTo(const Offset(600, 500));
+      await tester.pump(const Duration(milliseconds: 100));
+      await back.up();
+      await tester.pumpAndSettle();
+      expect(pageController.page, 0);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(gridA.layout.value.any((item) => item.id == 'a1'), isTrue);
+      expect(gridA.layout.value.where((item) => item.id == 'a1'), hasLength(1));
+      expect(
+        gridB.layout.value.any((item) => item.id == 'a1' || item.id == '__placeholder__'),
+        isFalse,
+      );
+      expect(movedCalls, 0);
+    });
+
+    testWidgets('same-axis grids page during a drag and scroll normally afterward', (tester) async {
+      gridA.layout.value = [
+        const LayoutItem(id: 'a1', x: 0, y: 0, w: 2, h: 1),
+        const LayoutItem(id: 'far', x: 12, y: 0, w: 2, h: 1),
+      ];
+      gridB.layout.value = [
+        const LayoutItem(id: 'b1', x: 0, y: 0, w: 2, h: 1),
+        const LayoutItem(id: 'far-b', x: 12, y: 0, w: 2, h: 1),
+      ];
+      final gridC = DashboardController(initialSlotCount: 4)..setEditMode(true);
+      addTearDown(gridC.dispose);
+      final pageController = PageController();
+      addTearDown(pageController.dispose);
+      final gridScroll = ScrollController();
+      addTearDown(gridScroll.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: Scaffold(
+            body: DashboardNestedScope(
+              pageViewDragEnabled: true,
+              child: PageView(
+                controller: pageController,
+                children: [
+                  Dashboard<String>(
+                    controller: gridA,
+                    scrollController: gridScroll,
+                    scrollDirection: Axis.horizontal,
+                    itemBuilder: (_, item) => Text('A-${item.id}'),
+                  ),
+                  Dashboard<String>(
+                    controller: gridB,
+                    scrollDirection: Axis.horizontal,
+                    itemBuilder: (_, item) => Text('B-${item.id}'),
+                  ),
+                  Dashboard<String>(
+                    controller: gridC,
+                    scrollDirection: Axis.horizontal,
+                    itemBuilder: (_, item) => Text('C-${item.id}'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final drag = await tester.startGesture(tester.getCenter(find.text('A-a1')), pointer: 1);
+      await tester.pump(const Duration(milliseconds: 600));
+      final page = await tester.startGesture(const Offset(700, 500), pointer: 2);
+      await page.moveTo(const Offset(650, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      await page.moveTo(const Offset(200, 500));
+      await tester.pump(const Duration(milliseconds: 100));
+      await page.up();
+      await tester.pumpAndSettle();
+      expect(pageController.page, 1);
+      final nextPage = await tester.startGesture(const Offset(700, 500), pointer: 3);
+      await nextPage.moveTo(const Offset(650, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      await nextPage.moveTo(const Offset(200, 500));
+      await tester.pump(const Duration(milliseconds: 100));
+      await nextPage.up();
+      await tester.pumpAndSettle();
+      expect(pageController.page, 2);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(gridC.layout.value.any((item) => item.id == 'a1'), isTrue);
+      expect(gridB.layout.value.any((item) => item.id == '__placeholder__'), isFalse);
+
+      pageController.jumpToPage(0);
+      await tester.pumpAndSettle();
+      await tester.dragFrom(const Offset(700, 500), const Offset(-400, 0));
+      await tester.pumpAndSettle();
+      expect(gridScroll.offset, greaterThan(0));
+      expect(pageController.page, 0);
     });
 
     testWidgets('dropping over no grid cancels and restores the source layout', (tester) async {
@@ -266,6 +624,37 @@ void main() {
         ),
       );
     }
+
+    testWidgets('a nested target remains usable after its source host compacts', (tester) async {
+      await runOnDesktop(() async {
+        parent.layout.value = const [
+          LayoutItem(id: 'a', x: 0, y: 0, w: 4, h: 1),
+          LayoutItem(id: 'group', x: 0, y: 1, w: 4, h: 2),
+        ];
+        final coordinator = DashboardNestedCoordinator();
+        addTearDown(coordinator.dispose);
+        await tester.pumpWidget(buildNested(coordinator: coordinator));
+        await tester.pumpAndSettle();
+
+        final drag = await tester.startGesture(tester.getCenter(find.text('P-a')));
+        await drag.moveBy(const Offset(0, 10));
+        await tester.pump();
+        final oldTarget = tester.getCenter(find.byType(NestedDashboard));
+        await drag.moveTo(oldTarget);
+        await tester.pumpAndSettle();
+
+        expect(coordinator.sessionActive, isTrue);
+        expect(parent.layout.value.firstWhere((item) => item.id == 'group').y, 0);
+        final movedTarget = tester.getCenter(find.byType(NestedDashboard));
+        await drag.moveTo(movedTarget);
+        await tester.pump();
+        expect(child.layout.value.any((item) => item.id == '__placeholder__'), isTrue);
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(parent.layout.value.any((item) => item.id == 'a'), isFalse);
+        expect(child.layout.value.any((item) => item.id == 'a'), isTrue);
+      });
+    });
 
     testWidgets('pointer claim: dragging a nested item never drags its host', (tester) async {
       await runOnDesktop(() async {

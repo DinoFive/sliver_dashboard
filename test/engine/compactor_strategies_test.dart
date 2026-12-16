@@ -162,6 +162,17 @@ void main() {
     group('FastVerticalCompactor', () {
       const compactor = FastVerticalCompactor();
 
+      test('tracks items with negative cross-axis coordinates', () {
+        final result = compactor.compact(
+          const [
+            LayoutItem(id: 'a', x: -2, y: 0, w: 1, h: 1, isStatic: true),
+            LayoutItem(id: 'b', x: -2, y: 4, w: 1, h: 1),
+          ],
+          cols,
+        );
+        expect(result.firstWhere((item) => item.id == 'b').y, 1);
+      });
+
       test('compacts items upwards (Skyline)', () {
         final layout = [
           const LayoutItem(id: '1', x: 0, y: 5, w: 1, h: 1),
@@ -230,6 +241,17 @@ void main() {
 
     group('FastHorizontalCompactor', () {
       const compactor = FastHorizontalCompactor();
+
+      test('tracks items with negative cross-axis coordinates', () {
+        final result = compactor.compact(
+          const [
+            LayoutItem(id: 'a', x: 0, y: -2, w: 1, h: 1, isStatic: true),
+            LayoutItem(id: 'b', x: 4, y: -2, w: 1, h: 1),
+          ],
+          cols,
+        );
+        expect(result.firstWhere((item) => item.id == 'b').x, 1);
+      });
 
       test('compacts items leftwards (Skyline)', () {
         final layout = [

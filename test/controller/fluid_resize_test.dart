@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sliver_dashboard/src/controller/dashboard_controller_impl.dart';
 import 'package:sliver_dashboard/src/controller/dashboard_controller_interface.dart';
+import 'package:sliver_dashboard/src/engine/layout_engine.dart' show CompactType;
 import 'package:sliver_dashboard/src/models/layout_item.dart';
 import 'package:sliver_dashboard/src/view/resize_handle.dart';
 
@@ -51,6 +52,23 @@ void main() {
   }
 
   group('fluid resize — the snapped result is unchanged', () {
+    test('shrinking keeps neighbors in place until release while the ghost tracks the pointer', () {
+      final controller = build(
+        layout: const [
+          LayoutItem(id: 'a', x: 0, y: 0, w: 2, h: 2),
+          LayoutItem(id: 'b', x: 0, y: 2, w: 2, h: 1),
+        ],
+      );
+      addTearDown(controller.dispose);
+      controller.onResizeStart('a');
+      update(controller, ResizeHandle.bottom, const Offset(0, -100));
+      expect(controller.layout.value.firstWhere((item) => item.id == 'b').y, 2);
+      expect(controller.resizeGhostRect.value!.height, 100);
+      controller.onResizeEnd('a');
+      expect(controller.layout.value.firstWhere((item) => item.id == 'b').y, 1);
+      expect(controller.resizeGhostRect.value, isNull);
+    });
+
     // The feature may only change what is PAINTED. If any of these diverge,
     // the continuous candidate and its rounding have drifted apart.
     for (final handle in ResizeHandle.values) {
@@ -251,6 +269,40 @@ void main() {
   });
 
   group('fluid resize — the ghost obeys every clamp the snap obeys', () {
+    test('a compact-direction edge stops the ghost but can shrink and return', () {
+      final controller = build();
+      addTearDown(controller.dispose);
+      controller.onResizeStart('a');
+      update(controller, ResizeHandle.top, const Offset(0, -30));
+      expect(controller.resizeGhostRect.value!.top, 200);
+      expect(controller.resizeGhostRect.value!.height, 200);
+      update(controller, ResizeHandle.top, const Offset(0, 30));
+      expect(controller.resizeGhostRect.value!.top, closeTo(230, 0.001));
+      expect(controller.resizeGhostRect.value!.height, closeTo(170, 0.001));
+      update(controller, ResizeHandle.top, const Offset(0, 80));
+      expect(controller.resizeGhostRect.value!.top, closeTo(280, 0.001));
+      expect(controller.resizeGhostRect.value!.height, closeTo(120, 0.001));
+      update(controller, ResizeHandle.top, Offset.zero);
+      expect(controller.resizeGhostRect.value!.top, 200);
+      expect(controller.resizeGhostRect.value!.height, 200);
+    });
+
+    test('horizontal compaction also clamps the fluid left edge', () {
+      final controller = build()..setCompactionType(CompactType.horizontal);
+      controller.layout.value = const [LayoutItem(id: 'a', x: 2, y: 2, w: 2, h: 2)];
+      addTearDown(controller.dispose);
+      controller.onResizeStart('a');
+      update(controller, ResizeHandle.left, const Offset(-30, 0));
+      expect(controller.resizeGhostRect.value!.left, 200);
+      expect(controller.resizeGhostRect.value!.width, 200);
+      update(controller, ResizeHandle.left, const Offset(30, 0));
+      expect(controller.resizeGhostRect.value!.left, closeTo(230, 0.001));
+      expect(controller.resizeGhostRect.value!.width, closeTo(170, 0.001));
+      update(controller, ResizeHandle.left, const Offset(80, 0));
+      expect(controller.resizeGhostRect.value!.left, closeTo(280, 0.001));
+      expect(controller.resizeGhostRect.value!.width, closeTo(120, 0.001));
+    });
+
     test('minW / minH', () {
       final controller = build();
       addTearDown(controller.dispose);

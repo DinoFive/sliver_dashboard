@@ -57,6 +57,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
   DashboardControllerImpl({
     List<LayoutItem> initialLayout = const [],
     int initialSlotCount = 8,
+    this.allowMultiSelect = true,
     this.onInteractionStart,
     this.onLayoutChanged,
     this.onUndo,
@@ -83,6 +84,9 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
 
   @override
   final DashboardItemInteractionCallback? onInteractionStart;
+
+  @override
+  final bool allowMultiSelect;
 
   @override
   final DashboardLayoutChangeListener? onLayoutChanged;
@@ -198,15 +202,20 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
   @override
   ReadableBeacon<bool> get isDragging => _isDraggingState;
 
+  late final _activeResizeHandle = B.writable<ResizeHandle?>(null);
+
+  @override
+  ReadableBeacon<ResizeHandle?> get activeResizeHandle => _activeResizeHandle;
+
   // The item under the cursor that initiated the drag.
   // This is our reference point for calculating deltas.
   String? _pivotItemId;
 
   @override
   late final ReadableBeacon<String?> activeItemId = B.derived(() {
-    // If dragging, the pivot is the active item.
+    // During an interaction, the pivot is the active item.
     // If not dragging, the first selected item is "active" (for focus/properties).
-    if (_isDraggingState.value) return _pivotItemId;
+    if (_isDraggingState.value || isResizing.value) return _pivotItemId;
     return selectedItemIds.value.firstOrNull;
   });
 
@@ -1107,7 +1116,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
   @override
   void toggleSelection(String itemId, {bool multi = false}) {
     final currentSet = selectedItemIds.value.toSet();
-    if (multi) {
+    if (multi && allowMultiSelect) {
       if (currentSet.contains(itemId)) {
         currentSet.remove(itemId);
       } else {
@@ -1239,26 +1248,49 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     allowAutoShrink.value = allow;
   }
 
+  List<LayoutItem> _compactBeforeDrag(List<LayoutItem> items, LayoutItem target) {
+    final originalsById = {for (final item in items) item.id: item};
+    final blockedIds = <String>{};
+    if (policy != null) {
+      // Keep a policy-protected target in place so compaction cannot bypass
+      // the collision that would otherwise block the dragged item.
+      for (final item in engine.getAllCollisions(items, target)) {
+        if (!policy!.canCollide(target, item)) blockedIds.add(item.id);
+      }
+    }
+    final input = [
+      for (final item in items)
+        if (blockedIds.contains(item.id) && !item.isStatic) item.copyWith(isStatic: true) else item,
+    ];
+    return _compactor.compact(input, slotCount.value).map((compactedItem) {
+      final before = originalsById[compactedItem.id];
+      final item = blockedIds.contains(compactedItem.id) && before != null
+          ? compactedItem.copyWith(isStatic: before.isStatic)
+          : compactedItem;
+      if (before != null && (item.x != before.x || item.y != before.y)) {
+        return item.copyWith(moved: true);
+      }
+      return item;
+    }).toList();
+  }
+
   /// Adds or moves a temporary placeholder item in the layout.
   ///
   /// This is used during a drag-over operation from an external source.
-  /// It avoids running a full compaction for better performance.
+  /// Cross-grid drags pin the placeholder while compacting surrounding items.
   void showPlaceholder({
     required int x,
     required int y,
     required int w,
     required int h,
+    bool preserveHoverPosition = false,
   }) {
-    final current = placeholder.value;
-    if (current != null && current.x == x && current.y == y && current.w == w && current.h == h) {
+    final request = (x, y, w, h, preserveHoverPosition);
+    if (placeholder.value != null && _acceptedPlaceholderRequest == request) {
       return;
     }
     final refusedKey = _refusedPlaceholder;
-    if (refusedKey != null &&
-        refusedKey.$1 == x &&
-        refusedKey.$2 == y &&
-        refusedKey.$3 == w &&
-        refusedKey.$4 == h) {
+    if (refusedKey == request) {
       return;
     }
 
@@ -1276,14 +1308,14 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
       isDraggable: true,
     );
 
-    // Always operate on the clean layout from the start of the gesture.
-    final baseLayout = List<LayoutItem>.from(originalLayoutOnStart.peek())
-
-      // Clean just in case
-      ..removeWhere((element) => element.id == '__placeholder__')
-
-      // Create a layout that includes the placeholder for the engine to move.
-      ..add(placeholderItem);
+    // Compact the target before introducing the moving placeholder so the
+    // placeholder cannot pull away from the pointer.
+    var baseLayout = List<LayoutItem>.from(originalLayoutOnStart.peek())
+      ..removeWhere((element) => element.id == '__placeholder__');
+    if (preserveHoverPosition && compactionType.value != engine.CompactType.none) {
+      baseLayout = _compactBeforeDrag(baseLayout, placeholderItem);
+    }
+    baseLayout.add(placeholderItem);
 
     final newLayout = engine.moveElement(
       baseLayout,
@@ -1304,34 +1336,38 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
       force: true,
 
       policy: policy,
+      horizontalScroll: !_isVerticalScroll,
     );
 
-    // If compaction is enabled, run it to fill gaps.
-    // Otherwise, keep the result from `moveElement` (which only resolves collisions).
-    final compactedLayout = compactionType.value != engine.CompactType.none
-        ? _compactor.compact(newLayout, slotCount.value)
-        : newLayout;
+    final compactedLayout =
+        !preserveHoverPosition && compactionType.value != engine.CompactType.none
+            ? _compactor.compact(newLayout, slotCount.value)
+            : newLayout;
 
     // A refused position keeps the last accepted placeholder (or none, so a
     // drop there resolves as canceled). Cached so a hover that stays on it
     // is not re-simulated per pointer event.
     if (_breaksStrictCap(compactedLayout, originalLayoutOnStart.peek())) {
-      _refusedPlaceholder = (x, y, w, h);
+      _refusedPlaceholder = request;
       if (placeholder.peek() == null) originalLayoutOnStart.value = [];
       return;
     }
     _refusedPlaceholder = null;
-    placeholder.value = placeholderItem;
+    _acceptedPlaceholderRequest = request;
+    placeholder.value = compactedLayout.firstWhere((item) => item.id == '__placeholder__');
     layout.value = compactedLayout;
   }
 
+  (int, int, int, int, bool)? _acceptedPlaceholderRequest;
+
   /// Last placeholder geometry refused by [strictMaxRows]. Cleared by an
   /// accepted placeholder and by [hidePlaceholder] (a new hover episode).
-  (int, int, int, int)? _refusedPlaceholder;
+  (int, int, int, int, bool)? _refusedPlaceholder;
 
   /// Removes the temporary placeholder item from the layout.
   void hidePlaceholder() {
     _refusedPlaceholder = null;
+    _acceptedPlaceholderRequest = null;
     if (placeholder.value == null) return;
     // Revert to the clean layout from before the drag-over started.
     layout.value = List.from(originalLayoutOnStart.peek());
@@ -1372,6 +1408,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
 
     // Clean up all temporary state.
     placeholder.value = null;
+    _acceptedPlaceholderRequest = null;
     originalLayoutOnStart.value = [];
 
     _notifyLayoutChanged();
@@ -1443,7 +1480,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
   ///
   /// The removal is *silent*: `onLayoutChanged` is deliberately not fired —
   /// the move is not committed until [finishCrossGridExit]. The internal drag
-  /// state is reset without the usual drop compaction/event.
+  /// state is reset and the remaining items are compacted immediately.
   ///
   /// Returns the removed items with their pre-drag geometry (from the
   /// drag-start snapshot when available), so the receiving grid gets clean
@@ -1457,8 +1494,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
 
     _crossGridExitSnapshot = List<LayoutItem>.from(base);
 
-    // Silently terminate the in-grid drag: no compaction event, no
-    // onLayoutChanged — the gesture is still in flight.
+    // Silently terminate the in-grid drag: the gesture is still in flight.
     _isDraggingState.value = false;
     _pivotItemId = null;
     originalLayoutOnStart.value = [];
@@ -1470,16 +1506,9 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     clearSelection();
 
     final remaining = base.where((i) => !itemIds.contains(i.id)).toList();
-    // Deliberately NOT compacted: removing items can never introduce an
-    // overlap, so `remaining` is a valid layout as-is, and compacting here
-    // shifts the source grid *while the pointer is still hovering targets
-    // whose geometry depends on it* — a nested child grid inside a sibling
-    // item, or sibling slivers below. Concrete failure: the dragged item sat
-    // above its target's host, exit-compaction pulled the host up under the
-    // pointer, the target escaped, the session flip-flopped ("the grid runs
-    // away"). The hole is kept frozen for the whole session; compaction runs
-    // once in [finishCrossGridExit] when the move is committed.
-    layout.value = remaining;
+    layout.value = compactionType.value == engine.CompactType.none
+        ? _compactor.resolveCollisions(remaining, slotCount.value)
+        : _compactor.compact(remaining, slotCount.value);
     return removed;
   }
 
@@ -1498,8 +1527,6 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     _crossGridExitSnapshot = null;
     switch (outcome) {
       case CrossGridExitOutcome.movedAway:
-        // The exit hole (see [beginCrossGridExit]) is only collapsed now
-        // that the move is definitive.
         final current = layout.value;
         layout.value = compactionType.value == engine.CompactType.none
             ? _compactor.resolveCollisions(current, slotCount.value)
@@ -1544,6 +1571,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     );
 
     placeholder.value = null;
+    _acceptedPlaceholderRequest = null;
     originalLayoutOnStart.value = [];
 
     _notifyLayoutChanged();
@@ -1658,13 +1686,14 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     // 1. If item is NOT in selection, it becomes the selection (clearing others).
     // 2. If item IS in selection, we keep the group to drag them all.
     final currentSelection = selectedItemIds.value;
-    if (!currentSelection.contains(itemId)) {
+    if (!currentSelection.contains(itemId) || (!allowMultiSelect && currentSelection.length > 1)) {
       selectedItemIds.value = {itemId};
     }
 
     _isDraggingState.value = true;
     _pivotItemId = itemId;
     isResizing.value = false;
+    _activeResizeHandle.value = null;
 
     // reset lock
     _lastBBoxX = null;
@@ -1804,12 +1833,37 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
             cols: slotCount.value,
             compactType: compactionType.value,
             policy: policy,
+            horizontalScroll: !_isVerticalScroll,
           )
         : null;
 
+    final original = originalLayoutOnStart.value;
+    final selected = selectedItemIds.value;
+    final movableIds = {
+      for (final item in original)
+        if (selected.contains(item.id) && (!item.isStatic || item.isSectionBarrier)) item.id,
+    };
+    final List<LayoutItem> baseLayout;
+    if (swapped == null && compactionType.value != engine.CompactType.none) {
+      final remaining = original.where((item) => !movableIds.contains(item.id)).toList();
+      final moving = original.where((item) => movableIds.contains(item.id)).toList();
+      final target = engine
+          .calculateBoundingBox(
+            moving,
+            id: moving.length == 1 ? moving.first.id : 'cluster_bbox',
+          )
+          .copyWith(x: targetBBoxX, y: targetBBoxY);
+      final compacted = _compactBeforeDrag(remaining, target);
+      baseLayout = [
+        ...compacted,
+        ...original.where((item) => movableIds.contains(item.id)),
+      ];
+    } else {
+      baseLayout = original;
+    }
     final newLayout = swapped ??
         engine.moveCluster(
-          originalLayoutOnStart.value,
+          baseLayout,
           selectedItemIds.value,
           targetBBoxX,
           targetBBoxY,
@@ -1818,6 +1872,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
           preventCollision: preventCollision.value,
           policy: policy,
           allowAutoShrink: allowAutoShrink.value,
+          horizontalScroll: !_isVerticalScroll,
         );
 
     // Reason: a refused cell keeps the last accepted layout. The bypass key
@@ -1870,7 +1925,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
   }
 
   /// Call when a resize gesture starts on a dashboard item.
-  void onResizeStart(String itemId) {
+  void onResizeStart(String itemId, [ResizeHandle? handle]) {
     // Restriction: Multi-resize not supported yet.
     // If multiple items selected, we clear selection and select only this one.
     selectedItemIds.value = {itemId};
@@ -1880,9 +1935,10 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
 
     if (policy != null && !policy!.canResize(item)) return;
 
-    isResizing.value = true;
     _pivotItemId = itemId;
+    isResizing.value = true;
     _isDraggingState.value = false;
+    _activeResizeHandle.value = handle;
 
     // reset lock
     _lastResizeW = null;
@@ -1893,7 +1949,6 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     _appliedResizeH = null;
     _appliedResizeX = null;
     _appliedResizeY = null;
-
     // Fluid preview: the tile leaves the grid (its slot becomes the
     // snap-target placeholder) and the overlay draws it at raw pixel size
     // from here on. The rect is deliberately left null until the first
@@ -2027,7 +2082,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     // Constrain Vertical Axis (Y, H)
     if (isTopResize) {
       final originalBottom = originalItem.y + originalItem.h;
-      var limitY = 0;
+      var limitY = compactionType.value == engine.CompactType.vertical ? max(0, originalItem.y) : 0;
       for (final s in statics) {
         if (s.x < (newX + newW) && (s.x + s.w) > newX) {
           if ((s.y + s.h) <= originalBottom) {
@@ -2073,7 +2128,8 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     // Constrain Horizontal Axis (X, W)
     if (isLeftResize) {
       final originalRight = originalItem.x + originalItem.w;
-      var limitX = 0;
+      var limitX =
+          compactionType.value == engine.CompactType.horizontal ? max(0, originalItem.x) : 0;
       for (final s in statics) {
         if (s.y < (newY + newH) && (s.y + s.h) > newY) {
           if ((s.x + s.w) <= originalRight) {
@@ -2222,10 +2278,14 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
   void onResizeEnd(String itemId) {
     if (!isResizing.value) return;
 
-    final finalLayout = _compactor.resolveCollisions(
-      layout.value,
-      slotCount.value,
-    );
+    final originalItem = originalLayoutOnStart.value.firstWhereOrNull((item) => item.id == itemId);
+    final resizedItem = layout.value.firstWhereOrNull((item) => item.id == itemId);
+    final shrank = originalItem != null &&
+        resizedItem != null &&
+        (resizedItem.w < originalItem.w || resizedItem.h < originalItem.h);
+    final finalLayout = shrank && compactionType.value != engine.CompactType.none
+        ? _compactor.compact(layout.value, slotCount.value)
+        : _compactor.resolveCollisions(layout.value, slotCount.value);
 
     layout.value = finalLayout;
     _recordHistory();
@@ -2233,6 +2293,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
     _notifyLayoutChanged();
 
     isResizing.value = false;
+    _activeResizeHandle.value = null;
     // The ghost is dropped here, not left dangling: the view re-arms it for
     // the settle animation (with the frozen rect it peeked before this call)
     // only when a settle is actually configured. Any other caller — a11y, an
@@ -2295,6 +2356,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
       cols: slotCount.value,
       compactType: compactionType.value,
       preventCollision: preventCollision.value,
+      horizontalScroll: !_isVerticalScroll,
     );
 
     layout.value = newLayout;
@@ -2309,6 +2371,7 @@ class DashboardControllerImpl with BeaconController implements DashboardControll
 
     _isDraggingState.value = false;
     isResizing.value = false;
+    _activeResizeHandle.value = null;
     clearResizeGhost();
     _pivotItemId = null;
     originalLayoutOnStart.value = [];

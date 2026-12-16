@@ -10,7 +10,7 @@ import 'package:sliver_dashboard/src/view/dashboard_tile_actions.dart'
 import 'package:sliver_dashboard/src/view/dashboard_typedefs.dart';
 import 'package:sliver_dashboard/src/view/guidance/dashboard_guidance.dart';
 import 'package:sliver_dashboard/src/view/nested/dashboard_nested_scope.dart'
-    show DashboardItemDroppedOnHostCallback;
+    show DashboardItemDroppedOnHostCallback, DashboardNestedScope;
 import 'package:sliver_dashboard/src/view/resize_handle.dart' show kMinResizeHandleSide;
 import 'package:sliver_dashboard/src/view/sliver_dashboard.dart';
 
@@ -414,6 +414,12 @@ class _DashboardState<T extends Object> extends State<Dashboard<T>> {
 
   @override
   Widget build(BuildContext context) {
+    final coordinator = DashboardNestedScope.maybeOf(context);
+    final pageView = context.findAncestorWidgetOfExactType<PageView>();
+    final pageDrag = coordinator != null &&
+        coordinator.pageViewDragEnabled &&
+        pageView != null &&
+        pageView.scrollDirection == widget.scrollDirection;
     // Reasoning: The Dashboard widget acts as a high-level composer.
     // It wraps the content in a DashboardOverlay to handle interactions (drag, resize, trash)
     // and creates a CustomScrollView containing the SliverDashboard to render the grid.
@@ -470,39 +476,43 @@ class _DashboardState<T extends Object> extends State<Dashboard<T>> {
             ScrollConfiguration.of(context).copyWith(scrollbars: widget.showScrollbar),
         child: FocusTraversalGroup(
           policy: OrderedTraversalPolicy(),
-          child: CustomScrollView(
-            controller: _scrollController,
-            physics: widget.physics,
-            scrollDirection: widget.scrollDirection,
-            // Temporary kept for compatibility with Flutter versions that do
-            // not support scrollCacheExtent yet.
-            // ignore: deprecated_member_use
-            cacheExtent: widget.cacheExtent,
-            slivers: [
-              SliverPadding(
-                padding: widget.padding ?? EdgeInsets.zero,
-                sliver: SliverDashboard(
-                  animateReflow: widget.animateReflow,
-                  reflowDuration: widget.reflowDuration,
-                  itemBuilder: widget.itemBuilder,
-                  itemLayoutBuilder: widget.itemLayoutBuilder,
-                  itemBreakpointBuilder: widget.itemBreakpointBuilder,
-                  breakpointResolver: widget.breakpointResolver,
-                  sectionHeaderBuilder: widget.sectionHeaderBuilder,
-                  itemStyle: widget.itemStyle,
-                  scrollDirection: widget.scrollDirection,
-                  slotAspectRatio: widget.slotAspectRatio,
-                  mainAxisSpacing: widget.mainAxisSpacing,
-                  crossAxisSpacing: widget.crossAxisSpacing,
-                  breakpoints: widget.breakpoints,
-                  itemGlobalKeySuffix: widget.itemGlobalKeySuffix,
-                  // Reasoning: We pass null for gridStyle here because the grid is
-                  // rendered by the DashboardOverlay (via DashboardGrid) in the background.
-                  // This avoids painting the grid twice.
-                  gridStyle: null,
+          child: ValueListenableBuilder<bool>(
+            valueListenable:
+                pageDrag ? coordinator.pageViewDragActive : const AlwaysStoppedAnimation(false),
+            builder: (context, dragActive, _) => CustomScrollView(
+              controller: _scrollController,
+              physics: dragActive ? const NeverScrollableScrollPhysics() : widget.physics,
+              scrollDirection: widget.scrollDirection,
+              // Temporary kept for compatibility with Flutter versions that do
+              // not support scrollCacheExtent yet.
+              // ignore: deprecated_member_use
+              cacheExtent: widget.cacheExtent,
+              slivers: [
+                SliverPadding(
+                  padding: widget.padding ?? EdgeInsets.zero,
+                  sliver: SliverDashboard(
+                    animateReflow: widget.animateReflow,
+                    reflowDuration: widget.reflowDuration,
+                    itemBuilder: widget.itemBuilder,
+                    itemLayoutBuilder: widget.itemLayoutBuilder,
+                    itemBreakpointBuilder: widget.itemBreakpointBuilder,
+                    breakpointResolver: widget.breakpointResolver,
+                    sectionHeaderBuilder: widget.sectionHeaderBuilder,
+                    itemStyle: widget.itemStyle,
+                    scrollDirection: widget.scrollDirection,
+                    slotAspectRatio: widget.slotAspectRatio,
+                    mainAxisSpacing: widget.mainAxisSpacing,
+                    crossAxisSpacing: widget.crossAxisSpacing,
+                    breakpoints: widget.breakpoints,
+                    itemGlobalKeySuffix: widget.itemGlobalKeySuffix,
+                    // Reasoning: We pass null for gridStyle here because the grid is
+                    // rendered by the DashboardOverlay (via DashboardGrid) in the background.
+                    // This avoids painting the grid twice.
+                    gridStyle: null,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

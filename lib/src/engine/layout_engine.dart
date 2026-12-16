@@ -445,14 +445,16 @@ class FastVerticalCompactor extends CompactorDelegate {
     // Calculate the actual column count needed for the tide array based on
     // the layout's right-most item. This supports infinite horizontal columns when compacting
     // vertically in a horizontally-scrolling grid.
+    var minCol = 0;
     var maxCol = cols;
     for (final item in layout) {
+      minCol = min(minCol, item.x);
       if (item.x + item.w > maxCol) {
         maxCol = item.x + item.w;
       }
     }
     final maxColWithBuffer = maxCol + 10;
-    final tide = List<int>.filled(maxColWithBuffer, 0);
+    final tide = List<int>.filled(maxColWithBuffer - minCol, 0);
 
     // 1. Clone and Sort
     final sorted = List<LayoutItem>.from(layout)
@@ -482,7 +484,7 @@ class FastVerticalCompactor extends CompactorDelegate {
     for (final item in sorted) {
       // If item is static, it stays put, but updates the tide.
       if (item.isStatic) {
-        _updateTide(tide, item, maxColWithBuffer);
+        _updateTide(tide, item, minCol, maxColWithBuffer);
         out.add(item);
         staticOffset++; // Advance static cursor
         continue;
@@ -495,8 +497,8 @@ class FastVerticalCompactor extends CompactorDelegate {
       final xEnd = min(item.x + item.w, maxColWithBuffer);
 
       for (var x = item.x; x < xEnd; x++) {
-        if (tide[x] > y) {
-          y = tide[x];
+        if (tide[x - minCol] > y) {
+          y = tide[x - minCol];
         }
       }
 
@@ -529,21 +531,21 @@ class FastVerticalCompactor extends CompactorDelegate {
       out.add(newItem);
 
       // 4. Update Tide
-      _updateTide(tide, newItem, maxColWithBuffer);
+      _updateTide(tide, newItem, minCol, maxColWithBuffer);
     }
 
     final resultList = out..sort((a, b) => a.id.compareTo(b.id));
     return resultList;
   }
 
-  void _updateTide(List<int> tide, LayoutItem item, int maxCol) {
+  void _updateTide(List<int> tide, LayoutItem item, int minCol, int maxCol) {
     final bottom = item.y + item.h;
     final xEnd = min(item.x + item.w, maxCol);
     for (var x = item.x; x < xEnd; x++) {
       // In Rising Tide, the tide always goes UP (or stays same).
       // We set the tide to the bottom of this item.
-      if (tide[x] < bottom) {
-        tide[x] = bottom;
+      if (tide[x - minCol] < bottom) {
+        tide[x - minCol] = bottom;
       }
     }
   }
@@ -580,8 +582,12 @@ class FastHorizontalCompactor extends CompactorDelegate {
     // Calculate the actual row count needed for the tide array based on
     // the layout's bottom-most item. This supports infinite vertical rows when compacting
     // horizontally in a vertically-scrolling grid.
+    var minRow = 0;
+    for (final item in layout) {
+      minRow = min(minRow, item.y);
+    }
     final maxRow = max(bottom(layout), rows) + 10;
-    final tide = List<int>.filled(maxRow, 0);
+    final tide = List<int>.filled(maxRow - minRow, 0);
 
     // 1. Clone and Sort
     final sorted = List<LayoutItem>.from(layout)
@@ -606,7 +612,7 @@ class FastHorizontalCompactor extends CompactorDelegate {
 
     for (final item in sorted) {
       if (item.isStatic) {
-        _updateTide(tide, item, maxRow);
+        _updateTide(tide, item, minRow, maxRow);
         out.add(item);
         staticOffset++;
         continue;
@@ -619,8 +625,8 @@ class FastHorizontalCompactor extends CompactorDelegate {
       final yEnd = min(item.y + item.h, maxRow);
 
       for (var y = item.y; y < yEnd; y++) {
-        if (tide[y] > x) {
-          x = tide[y];
+        if (tide[y - minRow] > x) {
+          x = tide[y - minRow];
         }
       }
 
@@ -647,21 +653,21 @@ class FastHorizontalCompactor extends CompactorDelegate {
       out.add(newItem);
 
       // 4. Update Tide
-      _updateTide(tide, newItem, maxRow);
+      _updateTide(tide, newItem, minRow, maxRow);
     }
 
     final resultList = out..sort((a, b) => a.id.compareTo(b.id));
     return resultList;
   }
 
-  void _updateTide(List<int> tide, LayoutItem item, int maxRow) {
+  void _updateTide(List<int> tide, LayoutItem item, int minRow, int maxRow) {
     final right = item.x + item.w;
     final yEnd = min(item.y + item.h, maxRow);
 
     for (var y = item.y; y < yEnd; y++) {
       // The tide always goes RIGHT (increases X).
-      if (tide[y] < right) {
-        tide[y] = right;
+      if (tide[y - minRow] < right) {
+        tide[y - minRow] = right;
       }
     }
   }
@@ -915,16 +921,15 @@ LayoutItem resolveCompactionCollision(
 ///
 /// [cols] bounds the horizontal axis. Vertical resolution pushes down a
 /// **column count of rows that is unbounded**, so it can always find room;
-/// horizontal resolution pushes along a **finite** axis and must wrap to the
-/// next row when the push would leave the grid — the same rule
-/// [HorizontalCompactor._compactItemHorizontal] already applies. Callers with
-/// no meaningful column count pass a large sentinel, which reproduces the
-/// historical unbounded behaviour exactly.
+/// horizontal resolution pushes along a **finite** axis and wraps to the next
+/// row when the push would leave the grid. An unbounded horizontal scroll
+/// bypasses that wrap and continues pushing right.
 List<LayoutItem> _resolveCollisionsDefault(
   List<LayoutItem> layout,
   CompactType compactType,
-  int cols,
-) {
+  int cols, {
+  bool unboundedHorizontal = false,
+}) {
   final items = List<LayoutItem>.from(layout);
   final isHorizontal = compactType == CompactType.horizontal;
 
@@ -991,7 +996,10 @@ List<LayoutItem> _resolveCollisionsDefault(
       // An item wider than the grid can never fit on any row, so wrapping it
       // would spin until the safety counter. It is left where it is: an
       // out-of-bounds item is a lesser failure than a hung layout pass.
-      if (isHorizontal && current.w <= cols && current.x + current.w > cols) {
+      if (isHorizontal &&
+          !unboundedHorizontal &&
+          current.w <= cols &&
+          current.x + current.w > cols) {
         current = current.copyWith(x: 0, y: current.y + 1);
         hasCollision = true;
       }
@@ -1139,14 +1147,17 @@ Layout correctBounds(Layout layout, int cols, {bool horizontal = false}) {
 ///
 /// ### Algorithmic notes
 /// - **Monotonic re-push cascade**: an obstacle may be pushed several times,
-///   but its `y` strictly increases on every push, so the cascade terminates
-///   and — unlike the previous single-push design — leaves no residual
-///   overlaps. This removes the need for the unconditional O(N^2)
-///   `resolveCollisions` pass on every drag frame.
+///   but its active push coordinate strictly increases on every push, so the
+///   cascade terminates. A bounded horizontal axis still needs the residual
+///   resolver because its overflow wraps to the next row.
 /// - **Row-indexed collision queries**: each cascade step only visits the
 ///   rows that can plausibly overlap the probe box (O(k) per step).
 /// - **ID-based Index Stability**: the result is sorted by [LayoutItem.id]
 ///   so sliver child indices stay immutable across drag frames.
+///
+/// [horizontalScroll] marks an unbounded horizontal main axis. With
+/// [CompactType.horizontal], colliding items are pushed right without
+/// wrapping to the next row.
 Layout moveElement(
   Layout layout,
   LayoutItem l,
@@ -1158,6 +1169,7 @@ Layout moveElement(
   bool preventCollision = false,
   bool force = false,
   DashboardPolicy? policy,
+  bool horizontalScroll = false,
 }) {
   if (l.isStatic && !l.isSectionBarrier) return layout;
 
@@ -1184,19 +1196,17 @@ Layout moveElement(
   layoutMap[movedId] = itemWithNewPos;
 
   final rowIndex = _RowIndex.fromItems(layoutMap.values);
+  final pushHorizontally = horizontalScroll && compactType == CompactType.horizontal;
 
   // Queue of item IDs, not snapshots: we always re-read the live instance
   // from layoutMap so a re-queued item is processed at its latest position.
   final queue = ListQueue<String>()..add(movedId);
 
-  // SAFETY: Prevent pathological cascades. Every enqueue strictly increases
-  // an item's `y` (or the current item's `y` on a static jump), so the loop
-  // terminates; the cap is a belt-and-braces guard only.
+  // SAFETY: Every enqueue strictly increases the active push coordinate, so
+  // the cascade terminates; the cap is a belt-and-braces guard only.
   var safetyLoop = 0;
-  // The real worst case is not 4N: in a dense grid, pushing near the TOP
-  // re-enqueues each obstacle once per pusher stacked above it — up to
-  // ~N * (N / cols) pops (125k at N=1000, cols=8). Each pop is a
-  // cheap row-indexed query, so the bound stays a few ms.
+  // In a dense grid, one obstacle can be re-enqueued by each overlapping
+  // pusher; each pop remains a cheap row-indexed query.
   final maxLoops = max(10000, layout.length * layout.length ~/ max(cols, 1));
   // Hoisted out of the cascade: one buffer for the whole call (see
   // queryInto). Safe to reuse because the pop below fully consumes it before
@@ -1234,8 +1244,11 @@ Layout moveElement(
       left: left,
       right: right,
     );
-    // Sort required for stability (pushed from top to bottom).
-    collisions.sort((a, b) => a.y.compareTo(b.y));
+    collisions.sort((a, b) {
+      final primary = pushHorizontally ? a.x.compareTo(b.x) : a.y.compareTo(b.y);
+      if (primary != 0) return primary;
+      return pushHorizontally ? a.y.compareTo(b.y) : a.x.compareTo(b.x);
+    });
 
     var currentItemJumped = false;
 
@@ -1255,8 +1268,9 @@ Layout moveElement(
         // Jump below the blocking item, then restart resolution for the
         // current item from its NEW position. Continuing through the stale
         // collision list would push neighbours from outdated coordinates.
-        final jumpY = other.y + other.h;
-        final updatedCurrentItem = currentItem.copyWith(y: jumpY, moved: true);
+        final updatedCurrentItem = pushHorizontally
+            ? currentItem.copyWith(x: other.x + other.w, moved: true)
+            : currentItem.copyWith(y: other.y + other.h, moved: true);
         layoutMap[currentItem.id] = updatedCurrentItem;
         rowIndex.update(currentItem, updatedCurrentItem);
         queue.addFirst(updatedCurrentItem.id);
@@ -1267,15 +1281,17 @@ Layout moveElement(
       // Live overlap re-check against the up-to-date instance.
       if (!_overlaps(currentItem, other)) continue;
 
-      // Push collided item below the current item.
-      final pushedY = currentItem.y + currentItem.h;
-      if (other.y >= pushedY) continue; // Already below.
+      final pushedItem = pushHorizontally
+          ? other.copyWith(x: currentItem.x + currentItem.w, moved: true)
+          : other.copyWith(y: currentItem.y + currentItem.h, moved: true);
+      if (pushHorizontally ? other.x >= pushedItem.x : other.y >= pushedItem.y) {
+        continue;
+      }
 
-      final pushedItem = other.copyWith(y: pushedY, moved: true);
       layoutMap[other.id] = pushedItem;
       rowIndex.update(other, pushedItem);
       // Monotonic re-push: the item may be pushed again later, each time
-      // strictly downwards, guaranteeing termination and zero overlaps.
+      // strictly along the active push axis, guaranteeing termination.
       queue.add(pushedItem.id);
     }
 
@@ -1283,11 +1299,11 @@ Layout moveElement(
   }
 
   // ID-based Index Stability (see doc comment), without the O(N log N) string
-  // sort on the hot path. The cascade rewrites `y` only — never an id, never
-  // the id SET — so walking the input yields the result in the input's own
-  // order, which is already ascending for every layout this package produces.
+  // sort on the hot path. The cascade changes coordinates only — never an id,
+  // never the id set — so walking the input yields the result in the input's
+  // own order, which is already ascending for package-produced layouts.
   //
-  // `moveElement` is public API, so both assumptions are CHECKED rather than
+  // `moveElement` is public API, so both assumptions are checked rather than
   // trusted: the map holding exactly as many entries as the input rules out a
   // duplicate id (which `Map` would have collapsed) and a moved item that was
   // not in the layout (which adds one), and the order is verified in O(N).
@@ -1312,11 +1328,11 @@ Layout moveElement(
   // verification instead of running the O(N^2) pass on every drag frame.
   if ((preventCollision || compactType == CompactType.horizontal) &&
       _hasResidualOverlap(resultLayout, rowIndex)) {
-    return resolveCollisions(
-      resultLayout,
-      compactType == CompactType.none ? CompactType.vertical : compactType,
-      cols: cols,
-    );
+    final resolveType = compactType == CompactType.none ? CompactType.vertical : compactType;
+    if (horizontalScroll && resolveType == CompactType.horizontal) {
+      return _resolveCollisionsDefault(resultLayout, resolveType, cols, unboundedHorizontal: true);
+    }
+    return resolveCollisions(resultLayout, resolveType, cols: cols);
   }
 
   return resultLayout;
@@ -1888,6 +1904,8 @@ LayoutItem calculateBoundingBox(List<LayoutItem> items, {String? id}) {
 ///
 /// A swap is refused (returns `null`) when the candidate is static and not a
 /// section barrier, or when [policy] forbids the two items to interact.
+/// Set [horizontalScroll] when the horizontal main axis is unbounded so
+/// collision resolution does not wrap items to the next row.
 ///
 /// ### Restoring the 0-overlap invariant
 /// A swap can leave overlaps two ways: the partner lands on a slot of a
@@ -1909,6 +1927,7 @@ Layout? swapElements(
   required CompactType compactType,
   DashboardPolicy? policy,
   double coverageThreshold = 0.5,
+  bool horizontalScroll = false,
 }) {
   if (moving.isStatic && !moving.isSectionBarrier) return null;
 
@@ -2006,11 +2025,11 @@ Layout? swapElements(
   // scans and no relayout.
   if (getFirstCollision(result, swappedMover) != null ||
       getFirstCollision(result, swappedPartner) != null) {
-    return resolveCollisions(
-      result,
-      compactType == CompactType.none ? CompactType.vertical : compactType,
-      cols: cols,
-    )..sort((a, b) => a.id.compareTo(b.id));
+    final resolveType = compactType == CompactType.none ? CompactType.vertical : compactType;
+    final resolved = horizontalScroll && resolveType == CompactType.horizontal
+        ? _resolveCollisionsDefault(result, resolveType, cols, unboundedHorizontal: true)
+        : resolveCollisions(result, resolveType, cols: cols);
+    return resolved..sort((a, b) => a.id.compareTo(b.id));
   }
 
   return result..sort((a, b) => a.id.compareTo(b.id));
@@ -2022,6 +2041,8 @@ Layout? swapElements(
 /// [clusterIds] The IDs of the items to move.
 /// [targetX] The target X coordinate for the *top-left* of the bounding box.
 /// [targetY] The target Y coordinate for the *top-left* of the bounding box.
+/// [horizontalScroll] allows horizontal collision pushes to continue without
+/// wrapping when the grid scrolls horizontally.
 Layout moveCluster(
   Layout layout,
   Set<String> clusterIds,
@@ -2032,6 +2053,7 @@ Layout moveCluster(
   bool preventCollision = false,
   DashboardPolicy? policy,
   bool allowAutoShrink = false,
+  bool horizontalScroll = false,
 }) {
   if (clusterIds.isEmpty) return layout;
 
@@ -2084,6 +2106,7 @@ Layout moveCluster(
     preventCollision: preventCollision,
     force: true, // Force move to trigger collision resolution
     policy: policy,
+    horizontalScroll: horizontalScroll,
   );
 
   // 4. Extract the new Bounding Box position

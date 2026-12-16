@@ -51,9 +51,11 @@ void main() {
     DragStartGesture dragStartGesture = DragStartGesture.longPress,
     List<LayoutItem>? layout,
     bool editing = true,
+    bool allowMultiSelect = true,
   }) async {
     controller = DashboardController(
       initialSlotCount: 8,
+      allowMultiSelect: allowMultiSelect,
       initialLayout: layout ?? _fixtureLayout(),
     );
     addTearDown(controller.dispose);
@@ -125,6 +127,36 @@ void main() {
   });
 
   group('lasso — drag selection', () {
+    testWidgets('disabled multi-selection prevents lasso, modifier-click, and select-all',
+        (tester) async {
+      await runOnDesktop(() async {
+        await pumpDashboard(tester, allowMultiSelect: false);
+        await tester.tap(find.text('a'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        try {
+          await tester.tap(find.text('b'));
+          await tester.pumpAndSettle();
+        } finally {
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        }
+        expect(controller.selectedItemIds.value, {'b'});
+        await lasso(tester, _g(150, 150, padded), _g(700, 10, padded));
+        expect(controller.selectedItemIds.value, {'b'});
+
+        await tester.tap(find.text('b'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        try {
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        } finally {
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        }
+        await tester.pumpAndSettle();
+        expect(controller.selectedItemIds.value, {'b'});
+      });
+    });
+
     testWidgets('selects the tiles the rectangle overlaps (non-zero padding)', (tester) async {
       await runOnDesktop(() async {
         await pumpDashboard(tester);
