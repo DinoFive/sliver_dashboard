@@ -124,8 +124,7 @@ void main() {
 
     tearDown(() => controller.dispose());
 
-    testWidgets('Feedback item is positioned and clipped correctly under SliverAppBar',
-        (tester) async {
+    testWidgets('Feedback item is positioned and clipped correctly under SliverAppBar', (tester) async {
       final scrollController = ScrollController();
       addTearDown(scrollController.dispose);
 
@@ -297,8 +296,7 @@ void main() {
       );
 
       final itemFinder = find.byType(DashboardItem).first; // Top item
-      final gesture =
-          await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
+      final gesture = await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
       await tester.pump(kLongPressTimeout);
 
       // 1. Drag to Bottom Edge (Scroll Down)
@@ -418,8 +416,7 @@ void main() {
       expect(target.isPointInsideSliver(const Offset(999, 50)), isFalse);
     });
 
-    testWidgets('DashboardOverlay invalidates cached render object when sliverKey changes',
-        (tester) async {
+    testWidgets('DashboardOverlay invalidates cached render object when sliverKey changes', (tester) async {
       final controller = DashboardController(
         initialSlotCount: 4,
         initialLayout: const [LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1)],
@@ -474,8 +471,7 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets(
-        'onPointerMove falls back to activeItemInitialLayout if item is removed during gesture move',
+    testWidgets('onPointerMove falls back to activeItemInitialLayout if item is removed during gesture move',
         (tester) async {
       await runOnDesktop(() async {
         final controller = DashboardController(
@@ -514,15 +510,13 @@ void main() {
         await tester.pumpAndSettle();
 
         final itemFinder = find.text('a');
-        final gesture =
-            await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
+        final gesture = await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
         await tester.pump(); // Start drag instantly on desktop
 
         expect(controller.isDragging.value, isTrue);
 
         // Mutate the layout list by removing the item programmatically while dragging is in flight
-        controller.internal.originalLayoutOnStart.value =
-            []; // Prevent cancelInteraction from restoring the item
+        controller.internal.originalLayoutOnStart.value = []; // Prevent cancelInteraction from restoring the item
         controller.removeItem('a');
         controller.cancelInteraction(); // Force onDragUpdate to return early, keeping layout empty
         await tester.pump();
@@ -659,8 +653,7 @@ void main() {
       expect(controller.layout.value.firstWhere((i) => i.id == 'A').x, 0);
     });
 
-    testWidgets('onFocusChange calls cancelInteraction when focus is lost while active',
-        (tester) async {
+    testWidgets('onFocusChange calls cancelInteraction when focus is lost while active', (tester) async {
       // Prepare initial "Grabbed" state
       controller.onDragStart('A');
       await tester.pumpWidget(createDashboardItemWrapper(itemA));
@@ -913,8 +906,7 @@ void main() {
       );
 
       final itemFinder = find.byType(DashboardItem).first;
-      final gesture =
-          await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
+      final gesture = await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
       await tester.pump(kLongPressTimeout);
 
       // 1. Drag to Right Edge (Scroll Right)
@@ -1233,9 +1225,7 @@ void main() {
       );
     });
 
-    testWidgets(
-        'scrollToItem completes with error if ScrollController is disposed during animation',
-        (tester) async {
+    testWidgets('scrollToItem completes with error if ScrollController is disposed during animation', (tester) async {
       final scrollController = ExceptionThrowingScrollController();
       addTearDown(scrollController.dispose);
       final items = List.generate(20, (i) => LayoutItem(id: '$i', x: 0, y: i, w: 1, h: 1));
@@ -1281,8 +1271,7 @@ void main() {
       expect(controller.resizeHandleBuilder, isNull);
     });
 
-    testWidgets(
-        'DashboardOverlay updates scroll subscription when controller changes in didUpdateWidget',
+    testWidgets('DashboardOverlay updates scroll subscription when controller changes in didUpdateWidget',
         (tester) async {
       final controller1 = DashboardController(initialSlotCount: 4);
       final controller2 = DashboardController(initialSlotCount: 4);
@@ -1330,8 +1319,7 @@ void main() {
       );
     });
 
-    testWidgets('scrollToItem completes gracefully if RenderSliverDashboard is not found',
-        (tester) async {
+    testWidgets('scrollToItem completes gracefully if RenderSliverDashboard is not found', (tester) async {
       final scrollController = ScrollController();
       addTearDown(scrollController.dispose);
       controller.layout.value = [
@@ -1358,16 +1346,13 @@ void main() {
       );
 
       // Request scroll, should return early and complete normally
-      final scrollFuture =
-          controller.scrollToItem('1', duration: const Duration(milliseconds: 100));
+      final scrollFuture = controller.scrollToItem('1', duration: const Duration(milliseconds: 100));
 
       expect(scrollFuture, completes);
       await tester.pump();
     });
 
-    testWidgets(
-        'scrollToItem completes gracefully if item is removed before scroll animation handles',
-        (tester) async {
+    testWidgets('scrollToItem completes gracefully if item is removed before scroll animation handles', (tester) async {
       final scrollController = ScrollController();
       addTearDown(scrollController.dispose);
       controller.layout.value = [
@@ -1395,8 +1380,7 @@ void main() {
       );
 
       // 1. Request scroll to '1'
-      final scrollFuture =
-          controller.scrollToItem('1', duration: const Duration(milliseconds: 100));
+      final scrollFuture = controller.scrollToItem('1', duration: const Duration(milliseconds: 100));
 
       // 2. Immediately remove the item before the asynchronous stream executes
       controller.removeItem('1');
@@ -1781,8 +1765,7 @@ void main() {
 
         final itemFinder = find.text('item_0');
         // Ensure mouse input is specified to trigger instant dragging in desktop mode
-        final gesture =
-            await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
+        final gesture = await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
         await tester.pump(); // let drag start process
 
         await gesture.moveTo(const Offset(100, 580)); // 20px from bottom (inside the 50px hot zone)
@@ -1952,8 +1935,7 @@ void main() {
         final itemFinder = find.text('item_1');
         final trashFinder = find.byKey(const ValueKey('trash'));
 
-        final gesture =
-            await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
+        final gesture = await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
         await gesture.moveTo(tester.getCenter(trashFinder));
         await tester.pump();
 
@@ -2264,8 +2246,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final state =
-          tester.state<State<DashboardOverlay<String>>>(find.byType(DashboardOverlay<String>));
+      final state = tester.state<State<DashboardOverlay<String>>>(find.byType(DashboardOverlay<String>));
       final overlayState = state as CrossGridDragTarget;
 
       // Simulate a direct accept event without any prior DragOver trigger
@@ -2277,8 +2258,7 @@ void main() {
       expect(overlayState.overlayRenderBox, isNotNull);
     });
 
-    testWidgets('_findRenderSliver resolves directly when rootObject is RenderSliverDashboard',
-        (tester) async {
+    testWidgets('_findRenderSliver resolves directly when rootObject is RenderSliverDashboard', (tester) async {
       final controller = DashboardController(
         initialSlotCount: 4,
         initialLayout: const [LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1)],
@@ -2383,8 +2363,7 @@ void main() {
       });
     });
 
-    testWidgets(
-        'Trash deletion fallback handles case where dragged item is removed from layout before drop',
+    testWidgets('Trash deletion fallback handles case where dragged item is removed from layout before drop',
         (tester) async {
       final controller = DashboardController(
         initialLayout: const [LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1)],
@@ -2433,8 +2412,7 @@ void main() {
       expect(controller.isDragging.value, isFalse);
     });
 
-    testWidgets(
-        'Resize at bottom edge horizontally triggers auto-scroll and stops cleanly in neutral zone',
+    testWidgets('Resize at bottom edge horizontally triggers auto-scroll and stops cleanly in neutral zone',
         (tester) async {
       await runOnDesktop(() async {
         final scrollController = ScrollController();
@@ -2755,8 +2733,7 @@ void main() {
           host(
             controller: controller,
             scrollController: sc,
-            onDropped: (items, host, grid, source) =>
-                reported = items.map((i) => i.id).toList()..sort(),
+            onDropped: (items, host, grid, source) => reported = items.map((i) => i.id).toList()..sort(),
           ),
         );
         await tester.pumpAndSettle();
@@ -3134,8 +3111,7 @@ void main() {
     });
   });
 
-  testWidgets(
-      'DashboardOverlay resolves RenderSliverDashboard when rootObject is RenderSliverDashboard directly',
+  testWidgets('DashboardOverlay resolves RenderSliverDashboard when rootObject is RenderSliverDashboard directly',
       (tester) async {
     final controller = DashboardController(
       initialSlotCount: 4,
@@ -3179,9 +3155,7 @@ void main() {
     expect(target.currentSlotMetrics(), isNotNull);
   });
 
-  testWidgets(
-      'DashboardOverlay resolves RenderSliverDashboard when rootObject is RenderSliverPadding',
-      (tester) async {
+  testWidgets('DashboardOverlay resolves RenderSliverDashboard when rootObject is RenderSliverPadding', (tester) async {
     final controller = DashboardController(
       initialSlotCount: 4,
       initialLayout: const [LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1)],
@@ -3222,8 +3196,7 @@ void main() {
     expect(target.currentSlotMetrics(), isNotNull);
   });
 
-  testWidgets('Trash deletion fallback handles case where selectedItemIds is empty during drag',
-      (tester) async {
+  testWidgets('Trash deletion fallback handles case where selectedItemIds is empty during drag', (tester) async {
     await runOnDesktop(() async {
       final controller = DashboardController(
         initialLayout: const [LayoutItem(id: 'a', x: 0, y: 0, w: 1, h: 1)],
@@ -3256,8 +3229,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final itemFinder = find.byKey(const ValueKey('a'));
-      final gesture =
-          await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
+      final gesture = await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
       await tester.pump(); // Start drag instantly on desktop
 
       // Move to trash
@@ -3359,8 +3331,7 @@ void main() {
     });
   });
 
-  testWidgets('Web throttle mechanism caches and flushes high-frequency pointer moves',
-      (tester) async {
+  testWidgets('Web throttle mechanism caches and flushes high-frequency pointer moves', (tester) async {
     await runOnDesktop(() async {
       final controller = DashboardController(
         initialSlotCount: 4,
@@ -3395,8 +3366,7 @@ void main() {
       addTearDown(() => debugOverrideIsWeb = false);
 
       final itemFinder = find.byType(DashboardItem).first;
-      final gesture =
-          await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
+      final gesture = await tester.startGesture(tester.getCenter(itemFinder), kind: PointerDeviceKind.mouse);
       await tester.pump(); // Start drag instantly on desktop
 
       // First move bypasses the throttle but resets the stopwatch to 0
@@ -3538,8 +3508,7 @@ void main() {
       );
     }
 
-    testWidgets('an in-grid drag inside a nested grid never hands over to the parent',
-        (tester) async {
+    testWidgets('an in-grid drag inside a nested grid never hands over to the parent', (tester) async {
       await runOnDesktop(() async {
         await tester.pumpWidget(buildNested());
         await tester.pumpAndSettle();
@@ -3596,8 +3565,7 @@ void main() {
   });
 
   group('externalTemplateBuilder — DragTarget payload sizing', () {
-    testWidgets(
-        'hover placeholder matches template dimensions and drop preserves all constraints and flags',
+    testWidgets('hover placeholder matches template dimensions and drop preserves all constraints and flags',
         (tester) async {
       await runOnDesktop(() async {
         final controller = DashboardController(
@@ -3693,8 +3661,7 @@ void main() {
                 children: [
                   const Draggable<String>(
                     data: 'barrier',
-                    feedback:
-                        SizedBox(width: 100, height: 20, child: ColoredBox(color: Colors.grey)),
+                    feedback: SizedBox(width: 100, height: 20, child: ColoredBox(color: Colors.grey)),
                     child: Text('Drag Barrier'),
                   ),
                   Expanded(
@@ -3740,8 +3707,7 @@ void main() {
       });
     });
 
-    testWidgets('leave-then-re-enter with different payload re-resolves the template immediately',
-        (tester) async {
+    testWidgets('leave-then-re-enter with different payload re-resolves the template immediately', (tester) async {
       await runOnDesktop(() async {
         final controller = DashboardController(
           initialSlotCount: 8,
@@ -3875,8 +3841,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await tester.pumpAndSettle();
@@ -3893,8 +3858,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       await tester.pumpAndSettle();
@@ -3906,8 +3870,7 @@ void main() {
       await tester.pumpWidget(buildTestHarness());
       await tester.pumpAndSettle();
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
@@ -3925,8 +3888,7 @@ void main() {
       controller.selectedItemIds.value = {'A', 'B'};
       await tester.pump();
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -3946,8 +3908,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
@@ -3967,8 +3928,7 @@ void main() {
       expect(controller.layout.value.any((i) => i.id == 'C'), isTrue);
       expect(controller.canUndo.value, isTrue);
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
 
       // Undo
@@ -3999,8 +3959,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await tester.pumpAndSettle();
@@ -4009,13 +3968,11 @@ void main() {
       expect(deletedCount, 1);
     });
 
-    testWidgets('Clicking item B after focusing item A moves focus and deletes B on Delete key',
-        (tester) async {
+    testWidgets('Clicking item B after focusing item A moves focus and deletes B on Delete key', (tester) async {
       await tester.pumpWidget(buildTestHarness());
       await tester.pumpAndSettle();
 
-      final itemAFinder =
-          find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
+      final itemAFinder = find.ancestor(of: find.text('Card-A'), matching: find.byType(DashboardItem));
       await _requestFocus(tester, itemAFinder);
       await tester.pumpAndSettle();
 

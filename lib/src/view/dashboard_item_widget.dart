@@ -597,9 +597,10 @@ class _DashboardItemState extends State<DashboardItem>
             (!widget.item.isStatic || widget.item.isSectionBarrier) &&
             !widget.isFeedback,
         onFocusChange: (hasFocus) {
-          // If we lose focus while item was active (eg. moving),
-          // cancel interaction to clean state (close Trash, put back item).
-          if (!hasFocus && isActive) {
+          // Pointer interactions continue when another control takes focus.
+          final pointerInteraction =
+              DashboardOverlayProvider.maybeOf(context)?.hasActivePointerInteraction ?? false;
+          if (!hasFocus && isActive && !pointerInteraction) {
             controller.cancelInteraction();
             _announce(guidance.a11yCancel);
           }

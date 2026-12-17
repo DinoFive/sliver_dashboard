@@ -234,6 +234,10 @@ Dashboard(
 )
 ```
 
+`onItemDragUpdate` also reports pointer movement after a cross-grid handoff.
+While the item is outside its source grid, the callback receives its
+drag-start item and the current global pointer position.
+
 ### Empty slot interactions & business metadata
 
 ```dart

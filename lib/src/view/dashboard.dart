@@ -240,7 +240,7 @@ class Dashboard<T extends Object> extends StatefulWidget {
   /// Called when a drag operation starts on an item.
   final void Function(LayoutItem item)? onItemDragStart;
 
-  /// Called continuously when an item is being dragged.
+  /// Called when an item moves, including while it is dragged between grids.
   final void Function(LayoutItem item, Offset globalPosition)? onItemDragUpdate;
 
   /// Called when a drag operation ends.

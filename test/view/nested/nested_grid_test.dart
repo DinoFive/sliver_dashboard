@@ -37,6 +37,7 @@ void main() {
       DashboardItemMovedToGridCallback? onMoved,
       DashboardNestedCoordinator? coordinator,
       DashboardItemStyle itemStyle = DashboardItemStyle.defaultStyle,
+      void Function(LayoutItem item, Offset position)? onDragUpdate,
     }) {
       return MaterialApp(
         home: Scaffold(
@@ -50,6 +51,7 @@ void main() {
                   child: Dashboard<String>(
                     controller: gridA,
                     itemStyle: itemStyle,
+                    onItemDragUpdate: onDragUpdate,
                     itemBuilder: (context, item) =>
                         ColoredBox(color: Colors.blue, child: Text('A-${item.id}')),
                   ),
@@ -69,6 +71,34 @@ void main() {
         ),
       );
     }
+
+    testWidgets('drag updates continue after cross-grid handoff', (tester) async {
+      await runOnDesktop(() async {
+        final coordinator = DashboardNestedCoordinator();
+        addTearDown(coordinator.dispose);
+        final updates = <(String, Offset)>[];
+        await tester.pumpWidget(
+          buildTwoGrids(
+            coordinator: coordinator,
+            onDragUpdate: (item, position) => updates.add((item.id, position)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final gesture = await tester.startGesture(tester.getCenter(find.text('A-a1')));
+        final target = tester.getCenter(find.text('B-b1')) + const Offset(0, 60);
+        await gesture.moveTo(target);
+        await tester.pump();
+        expect(coordinator.sessionActive, isTrue);
+        expect(updates.last, ('a1', target));
+
+        final next = target + const Offset(20, 20);
+        await gesture.moveTo(next);
+        await tester.pump();
+        expect(updates.last, ('a1', next));
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+      });
+    });
 
     testWidgets('cross-grid proxy uses the source active decoration', (tester) async {
       await runOnDesktop(() async {

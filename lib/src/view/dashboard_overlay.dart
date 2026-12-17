@@ -80,6 +80,9 @@ class DashboardOverlayController {
   /// Creates a [DashboardOverlayController].
   const DashboardOverlayController();
 
+  /// Whether this overlay is handling a pointer-driven item interaction.
+  bool get hasActivePointerInteraction => false;
+
   /// Starts a drag operation programmatically on the item with the given [itemId]
   /// using the provided [globalPosition] as the start coordinate.
   void startDragging(String itemId, Offset globalPosition) {}
@@ -294,7 +297,7 @@ class DashboardOverlay<T extends Object> extends StatefulWidget {
   /// Called when a drag operation starts on an item.
   final void Function(LayoutItem item)? onItemDragStart;
 
-  /// Called continuously when an item is being dragged.
+  /// Called when an item moves, including while it is dragged between grids.
   final void Function(LayoutItem item, Offset globalPosition)? onItemDragUpdate;
 
   /// Called when a drag operation ends.
@@ -447,6 +450,9 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
 
   @override
   bool get wantKeepAlive => _activeItemId != null;
+
+  @override
+  bool get hasActivePointerInteraction => _activeItemId != null;
 
   @override
   void refreshPageViewDrag() {
@@ -2016,6 +2022,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
     // that grid's auto-scroll). Our own auto-scroll and drag math are skipped.
     if (_ownsCrossGridSession) {
       _nestedCoordinator?.updateSession(position);
+      _notifyItemDragUpdate(position);
       return;
     }
 
@@ -2055,7 +2062,10 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
       // DashboardNestedScope (a nested grid inside one of our items, an
       // ancestor grid, or a sibling), the drag leaves this grid and becomes a
       // coordinator-driven session.
-      if (_maybeStartCrossGridSession(position)) return;
+      if (_maybeStartCrossGridSession(position)) {
+        _notifyItemDragUpdate(position);
+        return;
+      }
 
       // Reason: We calculate the position relative to the Overlay's render box.
       // We assume the Overlay wraps the entire scrollable area.
@@ -2165,13 +2175,18 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
 
       _checkTrash(position);
 
-      if (widget.onItemDragUpdate != null) {
-        final currentItem =
-            widget.controller.layout.value.firstWhereOrNull((i) => i.id == _activeItemId) ??
-                _activeItemInitialLayout!;
-        widget.onItemDragUpdate!(currentItem, position);
-      }
+      _notifyItemDragUpdate(position);
     }
+  }
+
+  void _notifyItemDragUpdate(Offset position) {
+    final callback = widget.onItemDragUpdate;
+    if (callback == null) return;
+    final item = _ownsCrossGridSession
+        ? _activeItemInitialLayout
+        : widget.controller.layout.value.firstWhereOrNull((i) => i.id == _activeItemId) ??
+            _activeItemInitialLayout;
+    if (item != null) callback(item, position);
   }
 
   /// Whether [position] currently hits the trash zone (if any). Shared by
@@ -2395,6 +2410,7 @@ class _DashboardOverlayState<T extends Object> extends State<DashboardOverlay<T>
       widget.controller.internal.setNestTargetHover(null);
       _dropTargetHostId = null;
     }
+
     _activeItemInitialLayout = null;
     _operationStartPosition = Offset.zero;
     _activeResizeHandle = null;
